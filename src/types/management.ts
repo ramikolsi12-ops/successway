@@ -75,7 +75,8 @@ export interface ProfessorRow {
 
 export interface ChargeRow {
   id: string;
-  sessionId: string;
+  sessionId: string | null;
+  kind?: "SESSION" | "OPENING_BALANCE";
   sessionDate: string;
   amount: string;
   paid: string;

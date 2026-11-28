@@ -225,6 +225,12 @@ La construction produit l’image d’application et l’image d’outillage. La
 
 Si la construction ou les migrations échouent, arrêter cette procédure et examiner les journaux. Ne pas démarrer manuellement l’application en contournant ses dépendances. Ne pas remplacer ces commandes par le Compose local `compose.yaml`, qui a un autre projet et une autre publication PostgreSQL.
 
+## Reprise d’un ancien impayé
+
+La fonctionnalité **Saisir un ancien solde** nécessite la migration additive `20261128000900_opening_balances`. Pour un VPS déjà installé, suivre la procédure de mise à jour de ce guide : construire les deux images, arrêter l’application, appliquer les migrations puis redémarrer après réussite. Conserver les secrets et le volume existants. Après l’enregistrement d’une reprise, une ancienne version qui ignore ces dettes n’est plus un retour arrière compatible.
+
+La saisie s’effectue ensuite dans **Professeurs → fiche → Paiements → Saisir un ancien solde**, selon le [guide administrateur](docs/GUIDE_ADMIN.md). Aucun montant d’exemple n’est inséré automatiquement en production.
+
 ## Premier administrateur — configuration HTTPS
 
 L’outil `node scripts/docker/init-admin.mjs` vérifie d’abord si un administrateur existe déjà. Si c’est le cas, il termine sans demander de mot de passe et sans réinitialiser le compte ou les paramètres existants. Sur une base neuve, il utilise l’initialisation existante pour créer l’administrateur et les salles de référence, avec un mot de passe de 12 à 256 caractères.

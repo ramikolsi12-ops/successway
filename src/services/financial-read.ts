@@ -13,7 +13,7 @@ import type { Transaction } from "@/services/management-shared";
 export async function financialLedger(teacherId?: string) {
   const state = await db.$transaction(tx => readFinancialState(tx, teacherId), { isolationLevel: "RepeatableRead", timeout: 20000 });
   const chargeRows: ChargeRow[] = state.chargeRows.map(charge => ({ id: charge.id, sessionId: charge.sessionId, sessionDate: charge.startAt,
-    amount: charge.amount, paid: charge.paid, remaining: charge.remaining, status: charge.status as ChargeRow["status"] }));
+    kind: charge.kind, amount: charge.amount, paid: charge.paid, remaining: charge.remaining, status: charge.status as ChargeRow["status"] }));
   return { ...state, chargeRows, paymentRows: state.paymentRows.filter(payment => payment.valid) };
 }
 
@@ -28,11 +28,12 @@ export async function readFinancialOverview(reader: Pick<Transaction, "$queryRaw
       WHERE a."voidedAt" IS NULL GROUP BY a."chargeId"
     ), charges AS (
       SELECT c."teacherId", SUM(c.amount) AS due, COUNT(*)::int AS entries,
-        COUNT(*) FILTER (WHERE COALESCE(paid.amount,0)=c.amount)::int AS settled,
-        COUNT(*) FILTER (WHERE COALESCE(paid.amount,0)>0 AND paid.amount<c.amount)::int AS partial,
-        COUNT(*) FILTER (WHERE COALESCE(paid.amount,0)=0 AND c.amount>0)::int AS unpaid
-      FROM "SessionCharge" c JOIN "TeachingSession" s ON s.id=c."sessionId" AND s.status='TERMINEE'
-      LEFT JOIN paid ON paid."chargeId"=c.id WHERE c."voidedAt" IS NULL GROUP BY c."teacherId"
+        COUNT(*) FILTER (WHERE c.kind='SESSION' AND COALESCE(paid.amount,0)=c.amount)::int AS settled,
+        COUNT(*) FILTER (WHERE c.kind='SESSION' AND COALESCE(paid.amount,0)>0 AND paid.amount<c.amount)::int AS partial,
+        COUNT(*) FILTER (WHERE c.kind='SESSION' AND COALESCE(paid.amount,0)=0 AND c.amount>0)::int AS unpaid
+      FROM "SessionCharge" c LEFT JOIN "TeachingSession" s ON s.id=c."sessionId"
+      LEFT JOIN paid ON paid."chargeId"=c.id WHERE c."voidedAt" IS NULL
+        AND (c.kind='OPENING_BALANCE' OR s.status='TERMINEE') GROUP BY c."teacherId"
     ), receipts AS (
       SELECT "teacherId", SUM(amount) AS received, MAX("paymentDate")::text AS latest, COUNT(*)::int AS entries
       FROM "ProfessorPayment" WHERE "voidedAt" IS NULL GROUP BY "teacherId"
@@ -47,19 +48,20 @@ export async function readFinancialOverview(reader: Pick<Transaction, "$queryRaw
       SELECT a.*, c."teacherId" AS "chargeTeacher", p."teacherId" AS "paymentTeacher" FROM "PaymentAllocation" a
       JOIN "ProfessorPayment" p ON p.id=a."paymentId" AND p."voidedAt" IS NULL
       JOIN "SessionCharge" c ON c.id=a."chargeId" AND c."voidedAt" IS NULL
-      JOIN "TeachingSession" s ON s.id=c."sessionId" AND s.status='TERMINEE' WHERE a."voidedAt" IS NULL
+      LEFT JOIN "TeachingSession" s ON s.id=c."sessionId"
+      WHERE a."voidedAt" IS NULL AND (c.kind='OPENING_BALANCE' OR s.status='TERMINEE')
     ) SELECT
       (SELECT COUNT(*)::int FROM "TeachingSession" s LEFT JOIN "SessionCharge" c ON c."sessionId"=s.id AND c."voidedAt" IS NULL WHERE s.status='TERMINEE' AND c.id IS NULL) AS missing,
-      (SELECT COUNT(*)::int FROM "SessionCharge" c JOIN "TeachingSession" s ON s.id=c."sessionId" WHERE c."voidedAt" IS NULL AND (s.status<>'TERMINEE' OR s."teacherId"<>c."teacherId" OR s."rateSnapshot" IS DISTINCT FROM c.amount)) AS mismatch,
+      (SELECT COUNT(*)::int FROM "SessionCharge" c LEFT JOIN "TeachingSession" s ON s.id=c."sessionId" WHERE c."voidedAt" IS NULL AND c.kind='SESSION' AND (s.id IS NULL OR s.status<>'TERMINEE' OR s."teacherId"<>c."teacherId" OR s."rateSnapshot" IS DISTINCT FROM c.amount)) AS mismatch,
       (SELECT COUNT(*)::int FROM valid_allocations WHERE "chargeTeacher"<>"paymentTeacher") AS links,
       (SELECT COUNT(*)::int FROM "ProfessorPayment" p LEFT JOIN (SELECT "paymentId", SUM(amount) amount FROM valid_allocations WHERE "chargeTeacher"="paymentTeacher" GROUP BY "paymentId") a ON a."paymentId"=p.id WHERE p."voidedAt" IS NULL AND COALESCE(a.amount,0)<>p.amount) AS payments,
-      (SELECT COUNT(*)::int FROM "SessionCharge" c JOIN "TeachingSession" s ON s.id=c."sessionId" AND s.status='TERMINEE' LEFT JOIN (SELECT "chargeId", SUM(amount) amount FROM valid_allocations GROUP BY "chargeId") a ON a."chargeId"=c.id WHERE c."voidedAt" IS NULL AND (COALESCE(a.amount,0)>c.amount OR c.amount<0 OR COALESCE(a.amount,0)<0)) AS excessive`;
+      (SELECT COUNT(*)::int FROM "SessionCharge" c LEFT JOIN "TeachingSession" s ON s.id=c."sessionId" LEFT JOIN (SELECT "chargeId", SUM(amount) amount FROM valid_allocations GROUP BY "chargeId") a ON a."chargeId"=c.id WHERE c."voidedAt" IS NULL AND (c.kind='OPENING_BALANCE' OR s.status='TERMINEE') AND (COALESCE(a.amount,0)>c.amount OR c.amount<0 OR COALESCE(a.amount,0)<0)) AS excessive`;
   if (integrity[0].excessive || rows.some(row => money(row.totalReceived).gt(money(row.totalDue)))) throw new BusinessError("Les écritures historiques présentent une affectation incohérente. Un rapprochement financier est nécessaire avant toute opération.", 409);
   const issues: string[] = [];
   if (integrity[0].missing) issues.push(`${integrity[0].missing} séance(s) terminée(s) sans charge valide. Un rapprochement historique est nécessaire.`);
   if (integrity[0].mismatch) issues.push(`${integrity[0].mismatch} charge(s) ne correspondent pas à leur séance terminée ou à son tarif historique.`);
   if (integrity[0].links) issues.push("Une affectation relie deux professeurs différents.");
-  if (integrity[0].payments) issues.push(`${integrity[0].payments} paiement(s) ne sont pas entièrement affectés à des séances terminées.`);
+  if (integrity[0].payments) issues.push(`${integrity[0].payments} paiement(s) ne sont pas entièrement affectés aux montants dus.`);
   const summaries = new Map<string, FinanceSummary>(rows.map(row => [row.teacherId, {
     hasEntries: row.entries > 0, totalDue: money(row.totalDue).toFixed(3), totalReceived: money(row.totalReceived).toFixed(3),
     remaining: money(row.totalDue).minus(row.totalReceived).toFixed(3), paidSessions: row.paidSessions,

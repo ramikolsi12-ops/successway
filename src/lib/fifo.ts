@@ -1,14 +1,15 @@
 import { Prisma } from "@/generated/prisma/client";
 import { money } from "@/lib/money";
 
-export interface FifoCharge { id: string; amount: string; startAt: string }
+export interface FifoCharge { id: string; amount: string; startAt: string; kind?: "SESSION" | "OPENING_BALANCE" }
 export interface FifoPayment { id: string; amount: string; paymentDate: string; createdAt: string }
 export interface FifoAllocation { chargeId: string; paymentId: string; amount: string }
 
-/** Deterministic allocation of actual funds to actual historical session charges. */
+/** Settle the imported unpaid balance first, then actual sessions in date order. */
 export function allocateFifo(charges: FifoCharge[], payments: FifoPayment[]): FifoAllocation[] {
   if (new Set(charges.map(item => item.id)).size !== charges.length || new Set(payments.map(item => item.id)).size !== payments.length) throw new Error("Des identifiants financiers sont dupliqués.");
-  const orderedCharges = [...charges].sort((a, b) => a.startAt.localeCompare(b.startAt) || a.id.localeCompare(b.id));
+  const orderedCharges = [...charges].sort((a, b) => Number(b.kind === "OPENING_BALANCE") - Number(a.kind === "OPENING_BALANCE")
+    || a.startAt.localeCompare(b.startAt) || a.id.localeCompare(b.id));
   const orderedPayments = [...payments].sort((a, b) => a.paymentDate.localeCompare(b.paymentDate) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   const balances = orderedCharges.map(charge => {
     const amount = money(charge.amount);

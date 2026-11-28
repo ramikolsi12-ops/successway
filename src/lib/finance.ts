@@ -2,7 +2,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { money } from "@/lib/money";
 import type { FinanceSummary } from "@/types/management";
 
-export interface ChargeInput { id: string; amount: string }
+export interface ChargeInput { id: string; amount: string; kind?: "SESSION" | "OPENING_BALANCE" }
 export interface ReceiptInput { id: string; amount: string; paymentDate: string }
 export interface AllocationInput { chargeId: string; paymentId: string; amount: string }
 
@@ -26,6 +26,7 @@ export function summarizeFinance(charges: ChargeInput[], receipts: ReceiptInput[
     const paid = chargeTotals.get(charge.id) ?? money("0");
     if (amount.isNegative() || paid.gt(amount)) throw new BusinessRuleError("Le montant affecté dépasse le montant dû pour une séance.");
     due = due.plus(amount);
+    if (charge.kind === "OPENING_BALANCE") continue;
     if (paid.eq(amount)) paidSessions++;
     else if (paid.isZero()) unpaidSessions++;
     else partiallyPaidSessions++;

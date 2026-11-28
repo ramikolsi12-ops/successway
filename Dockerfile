@@ -16,7 +16,10 @@ FROM base AS deps
 COPY package.json package-lock.json ./
 COPY prisma.config.ts ./
 COPY prisma/schema.prisma ./prisma/schema.prisma
-RUN npm ci --omit=peer --include=dev --include=optional \
+# Optional trusted registry CA for local builds; the mount is not stored in layers.
+RUN --mount=type=secret,id=npm_ca,target=/run/secrets/npm_ca.pem \
+    if [ -f /run/secrets/npm_ca.pem ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/npm_ca.pem; fi; \
+    npm ci --omit=peer --include=dev --include=optional \
     && npm cache clean --force
 
 FROM deps AS build

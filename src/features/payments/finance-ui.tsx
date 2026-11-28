@@ -30,28 +30,29 @@ export function FinancialStatusTag({ status }: { status: FinancialStatus }) {
 }
 export function AllocationPreview({ preview }: { preview: PaymentPreview }) {
   const correction = "kind" in preview;
+  const onlyOpeningBalance = preview.allocations.length > 0 && preview.allocations.every(row => row.kind === "OPENING_BALANCE");
   return <>
-    <Alert showIcon type="info" title={correction ? `${preview.after.paidSessions} séance(s) entièrement réglée(s) après l’opération, contre ${preview.before.paidSessions} avant` : `${preview.additionalPaidSessions} séance(s) supplémentaire(s) entièrement réglée(s)`} description={`${preview.after.paidSessions} payée(s), ${preview.after.partiallyPaidSessions} partiellement payée(s), ${preview.after.unpaidSessions} non payée(s) après cette opération. Répartition automatique sur les séances les plus anciennes.${correction ? " Les variations négatives correspondent aux affectations retirées." : ""}`} />
+    <Alert showIcon type="info" title={onlyOpeningBalance ? "Règlement de l’ancien solde impayé" : correction ? `${preview.after.paidSessions} séance(s) entièrement réglée(s) après l’opération, contre ${preview.before.paidSessions} avant` : `${preview.additionalPaidSessions} séance(s) supplémentaire(s) entièrement réglée(s)`} description={`${onlyOpeningBalance ? "Cette opération modifie le règlement de l’ancien solde, présenté séparément des séances." : `${preview.after.paidSessions} séance(s) payée(s), ${preview.after.partiallyPaidSessions} partiellement payée(s), ${preview.after.unpaidSessions} non payée(s) après cette opération.`} Répartition automatique sur les dettes les plus anciennes.${correction ? " Les variations négatives correspondent aux affectations retirées." : ""}`} />
     <Descriptions size="small" bordered column={{ xs: 1, sm: 2 }} style={{ marginTop: 16, marginBottom: 16 }} items={[
       { key: "remaining", label: "Reste à encaisser après", children: formatMoney(preview.after.remaining) },
       { key: "sessions", label: "Séances restant à régler", children: preview.sessionsToSettle },
       { key: "received", label: "Montant encaissé après", children: formatMoney(preview.after.totalReceived) },
     ]} />
-    <Collapse items={[{ key: "allocations", label: "Voir la répartition par séance", children: <Table rowKey="chargeId" size="small" dataSource={preview.allocations} scroll={{ x: 780 }} pagination={{ defaultPageSize: 5 }} locale={{ emptyText: "Aucune affectation modifiée par cette opération." }} columns={[
-      { title: "Séance", dataIndex: "sessionDate", render: (date: string, row) => `${formatDateOnly(date)} · ${tunisDate(row.startAt).format("HH:mm")}` },
-      { title: "Tarif appliqué", dataIndex: "amount", render: formatMoney },
+    <Collapse items={[{ key: "allocations", label: "Voir la répartition des règlements", children: <Table rowKey="chargeId" size="small" dataSource={preview.allocations} scroll={{ x: 780 }} pagination={{ defaultPageSize: 5 }} locale={{ emptyText: "Aucune affectation modifiée par cette opération." }} columns={[
+      { title: "Dette réglée", dataIndex: "sessionDate", render: (date: string, row) => row.kind === "OPENING_BALANCE" ? <><strong>Ancien solde impayé</strong><div className="muted">{formatDateOnly(row.openingDate ?? date)}</div></> : `${formatDateOnly(date)} · ${tunisDate(row.startAt).format("HH:mm")}` },
+      { title: "Montant dû", dataIndex: "amount", render: formatMoney },
       { title: "Déjà payé", dataIndex: "previouslyPaid", render: formatMoney },
       { title: correction ? "Variation affectée" : "Affecté par ce paiement", dataIndex: "allocated", render: formatMoney },
       { title: "Reste après", dataIndex: "remaining", render: formatMoney },
-      { title: "Statut après", dataIndex: "status", render: (status: FinancialStatus) => <FinancialStatusTag status={status} /> },
+      { title: "Statut de la séance après", dataIndex: "status", render: (status: FinancialStatus, row) => row.kind === "OPENING_BALANCE" ? "—" : <FinancialStatusTag status={status} /> },
     ]} /> }]} />
   </>;
 }
 export function AllocationsTable({ allocations, onPayment }: { allocations: AllocationDetail[]; onPayment?: (id: string) => void }) {
   return <Table<AllocationDetail> rowKey="id" size="small" dataSource={allocations} scroll={{ x: 850 }} pagination={{ defaultPageSize: 10, showSizeChanger: true }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Aucune affectation enregistrée" /> }} columns={[
-    { title: "Séance", render: (_, row) => `${formatDateOnly(row.sessionDate)} · ${tunisDate(row.sessionStartAt).format("HH:mm")}–${tunisDate(row.sessionEndAt).format("HH:mm")}` },
-    { title: "Salle", dataIndex: "classroomName" },
-    { title: "Tarif appliqué", dataIndex: "sessionPrice", render: formatMoney },
+    { title: "Dette réglée", render: (_, row) => row.kind === "OPENING_BALANCE" ? <><strong>Ancien solde impayé</strong><div className="muted">{formatDateOnly(row.openingDate ?? row.sessionDate)}</div></> : `${formatDateOnly(row.sessionDate)}${row.sessionStartAt && row.sessionEndAt ? ` · ${tunisDate(row.sessionStartAt).format("HH:mm")}–${tunisDate(row.sessionEndAt).format("HH:mm")}` : ""}` },
+    { title: "Salle", render: (_, row) => row.kind === "OPENING_BALANCE" ? "—" : row.classroomName ?? "—" },
+    { title: "Montant d’origine", dataIndex: "sessionPrice", render: formatMoney },
     { title: "Paiement du", dataIndex: "paymentDate", render: (value: string, row) => onPayment ? <Button type="link" size="small" onClick={() => onPayment(row.paymentId)}>{formatDateOnly(value)}</Button> : formatDateOnly(value) },
     { title: "Montant affecté", dataIndex: "amount", render: formatMoney },
     { title: "Affectation", render: (_, row) => <><Tag color={row.valid ? "green" : "default"}>{row.valid ? "Valide" : "Extournée"}</Tag>{!row.valid && row.voidReason && <div className="muted">{row.voidReason}</div>}</> },

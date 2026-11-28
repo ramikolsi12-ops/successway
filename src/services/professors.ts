@@ -46,6 +46,7 @@ export async function professorDetails(id: string): Promise<ProfessorDetails> {
   };
   for (const session of completed) if (session.completedAt) getMonth(tunisDate(session.completedAt).format("YYYY-MM")).completedSessions++;
   for (const charge of ledger.charges) {
+    if (charge.kind === "OPENING_BALANCE") continue;
     const month = getMonth(tunisDate(charge.chargedAt).format("YYYY-MM"));
     month.due = money(month.due ?? "0").plus(charge.amount).toFixed(3);
   }

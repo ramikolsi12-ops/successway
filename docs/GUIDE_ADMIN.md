@@ -18,6 +18,16 @@ Dans **Professeurs**, cliquez sur **Ajouter un professeur**. Renseignez **Préno
 
 La désactivation interdit de nouvelles réservations pour ce professeur et conserve sa fiche, ses séances et ses paiements. Un professeur inactif peut toujours régler sa dette.
 
+## Reprendre un ancien impayé sans détail des séances
+
+Si votre registre papier indique seulement qu’un professeur doit encore **200 DT**, ouvrez **Professeurs → sa fiche → Paiements → Saisir un ancien solde**. Saisissez `200`, la date de reprise et un motif, par exemple « Impayé du registre papier à la reprise de gestion », puis cochez la confirmation et validez.
+
+Le montant doit correspondre uniquement à une dette encore impayée qui n’est pas déjà comptabilisée dans les séances de l’application. Cette reprise est unique par professeur, doit précéder tout paiement enregistré pour lui, et son montant/date ne sont plus modifiables après confirmation. Les paiements annulés restent de l’historique et bloquent aussi une première reprise tardive.
+
+La dette apparaît dans **Ancien solde impayé**, avec son montant initial, le montant réglé et le reste à encaisser. Elle ne crée aucune séance, réservation ou faux encaissement. Un paiement de **50 DT** laisse **150 DT** ; les paiements règlent cet ancien impayé avant les séances de l’application. Leur date ne peut pas précéder la date de reprise pour la part affectée à l’ancien solde.
+
+Le total dû et le reste à encaisser du professeur et des paiements incluent la reprise. Les compteurs de séances et les montants dus des séances par mois conservent uniquement les vraies séances ; les règlements reçus apparaissent dans les encaissements à leur date réelle.
+
 ## 3. Configurer le prix habituel par séance
 
 Ouvrez la fiche du professeur, puis **Tarification** → **Ajouter un tarif**. Saisissez **Prix par séance**, **Début de validité** et, si nécessaire, **Fin (facultative)**. Cliquez sur **Enregistrer le tarif**.

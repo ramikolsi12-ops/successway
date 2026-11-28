@@ -73,7 +73,7 @@ function CancelPayment({ payment, onClose, onSaved }: { payment: FinancialPaymen
     } finally { savingRef.current = false; setSaving(false); }
   }
   return <Modal open width={940} title="Annuler ce paiement" okText="Confirmer l’annulation du paiement" cancelText="Conserver le paiement" okButtonProps={{ danger: true, disabled: !preview || loading }} confirmLoading={saving} cancelButtonProps={{ disabled: saving }} closable={!saving} keyboard={!saving} mask={{ closable: !saving }} onCancel={() => { if (!savingRef.current) onClose(); }} onOk={() => void cancel()}>
-    <Alert type="warning" showIcon className="form-alert" title={`${formatMoney(payment.amount)} · ${payment.teacherName} · ${formatDateOnly(payment.paymentDate)}`} description="Cette annulation corrige un encaissement invalide. Le paiement et ses anciennes affectations restent dans l’historique. Les autres paiements valides seront répartis à nouveau sur les séances les plus anciennes." />
+    <Alert type="warning" showIcon className="form-alert" title={`${formatMoney(payment.amount)} · ${payment.teacherName} · ${formatDateOnly(payment.paymentDate)}`} description="Cette annulation corrige un encaissement invalide. Le paiement et ses anciennes affectations restent dans l’historique. Les autres paiements valides seront répartis à nouveau sur les dettes les plus anciennes." />
     {error && <Alert type="error" showIcon className="form-alert" title={error} />}
     <Form layout="vertical"><Form.Item label="Motif de l’annulation" required><Input.TextArea value={reason} disabled={saving} onChange={event => { setReason(event.target.value); setError(null); setLoading(false); }} maxLength={2000} rows={3} /></Form.Item></Form>
     {loading && <Spin tip="Calcul des nouveaux soldes…"><div style={{ height: 70 }} /></Spin>}
@@ -112,7 +112,7 @@ export function PaymentDetail({ id, professors, onClose, onChanged }: { id: stri
           ...(!payment.valid ? [{ key: "void", label: "Motif de l’annulation / correction", children: payment.voidReason || "—", span: 2 }, { key: "voidDate", label: "Annulé le", children: payment.voidedAt ? tunisDate(payment.voidedAt).format("DD/MM/YYYY HH:mm") : "—" }] : []),
         ]} />
         {(payment.replacesId || payment.replacementId) && <Space wrap style={{ marginTop: 16 }}>{payment.replacesId && <Button onClick={() => selectPayment(payment.replacesId!)}>Consulter le paiement original</Button>}{payment.replacementId && <Button onClick={() => selectPayment(payment.replacementId!)}>Consulter le paiement corrigé</Button>}</Space>}
-        <h3 className="subsection-title">Séances couvertes et historique des affectations</h3><p className="muted">Les affectations extournées sont conservées et ne participent plus aux montants réglés.</p>
+        <h3 className="subsection-title">Dettes réglées et historique des affectations</h3><p className="muted">L’ancien solde éventuel apparaît séparément des séances. Les affectations extournées sont conservées et ne participent plus aux montants réglés.</p>
         <AllocationsTable allocations={payment.allocations} />
         <h3 className="subsection-title">Historique des corrections et annulations</h3><AuditHistory history={payment.history} />
       </>}

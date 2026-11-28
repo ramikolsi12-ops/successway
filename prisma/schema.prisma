@@ -27,6 +27,11 @@ enum PricingSource {
   EXCEPTIONNEL
 }
 
+enum ChargeKind {
+  SESSION
+  OPENING_BALANCE
+}
+
 model AdminUser {
   id             String     @id @default(uuid()) @db.Uuid
   identifier     String     @unique @db.VarChar(100)
@@ -174,7 +179,10 @@ model TeachingSession {
 model SessionCharge {
   id              String                  @id @default(uuid()) @db.Uuid
   teacherId       String                  @db.Uuid
-  sessionId       String                  @unique @db.Uuid
+  kind            ChargeKind              @default(SESSION)
+  sessionId       String?                 @unique @db.Uuid
+  openingDate     DateTime?                @db.Date
+  openingReason   String?
   rateAgreementId String?                 @db.Uuid
   amount          Decimal                 @db.Decimal(14, 3)
   pricingSource   PricingSource           @default(HABITUEL)
@@ -185,7 +193,7 @@ model SessionCharge {
   createdAt       DateTime                @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime                @updatedAt @db.Timestamptz(3)
   teacher         Teacher                 @relation(fields: [teacherId], references: [id], onDelete: Restrict)
-  session         TeachingSession         @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  session         TeachingSession?        @relation(fields: [sessionId], references: [id], onDelete: Restrict)
   rateAgreement   ProfessorRateAgreement? @relation(fields: [rateAgreementId], references: [id], onDelete: Restrict)
   allocations     PaymentAllocation[]
 

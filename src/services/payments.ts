@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma, type Teacher, type ProfessorRateAgreement } from "@/generated/prisma/client";
 import { db } from "@/server/db";
-import { allocateFifo, type FifoCharge, type FifoPayment } from "@/lib/fifo";
+import { allocateFifo, type FifoAllocation, type FifoCharge, type FifoPayment } from "@/lib/fifo";
 import { money } from "@/lib/money";
 import { summarizeCentre, summarizeFinance } from "@/lib/finance";
 import { tunisDate } from "@/lib/dates";
@@ -10,7 +10,7 @@ import { BusinessError } from "@/lib/business-error";
 import { paymentCancelSchema, paymentCommandSchema, paymentCorrectionPreviewSchema, paymentCorrectionSchema, paymentInputSchema } from "@/validations/payments";
 import { dateOnlySchema, uuidSchema } from "@/validations/management";
 import { z } from "@/validations/locale";
-import { assertFinancialIntegrity, readFinancialState, type FinancialState } from "@/services/financial-state";
+import { assertFinancialIntegrity, financialChargeStart, readFinancialState, type FinancialState } from "@/services/financial-state";
 import { missingRecord, type Actor, type Transaction } from "@/services/management-shared";
 import type { PaymentInput, PaymentPreview, CorrectionPreview, PaymentOverview, ProfessorFinance, AllocationPreviewRow } from "@/types/payments";
 import type { ProfessorRow } from "@/types/management";
@@ -95,9 +95,20 @@ export async function getPayment(id: string) {
 
 export function financeArrays(state: FinancialState) {
   return {
-    charges: state.charges.map(value => ({ id: value.id, amount: value.amount.toFixed(3), startAt: value.session.startAt.toISOString() })),
+    charges: state.charges.map(value => ({ id: value.id, kind: value.kind ?? "SESSION", amount: value.amount.toFixed(3), startAt: financialChargeStart(value).toISOString() })),
     payments: state.receipts.map(value => ({ id: value.id, amount: value.amount.toFixed(3), paymentDate: day(value.paymentDate), createdAt: value.createdAt.toISOString() })),
   };
+}
+
+function assertOpeningAllocationDates(state: FinancialState, plan: FifoAllocation[], payments: FifoPayment[]) {
+  const openings = new Map(state.charges.filter(charge => charge.kind === "OPENING_BALANCE" && charge.openingDate)
+    .map(charge => [charge.id, day(charge.openingDate!)]));
+  const dates = new Map(payments.map(payment => [payment.id, payment.paymentDate]));
+  for (const allocation of plan) {
+    const openingDate = openings.get(allocation.chargeId);
+    const paymentDate = dates.get(allocation.paymentId);
+    if (openingDate && paymentDate && paymentDate < openingDate) throw new BusinessError(`La date du paiement ne peut pas être antérieure à la date du solde initial (${tunisDate(`${openingDate}T12:00:00+01:00`).format("DD/MM/YYYY")}).`, 409);
+  }
 }
 
 export function previewFinancialChange(state: FinancialState, teacherId: string, kind: string, request: unknown,
@@ -106,6 +117,7 @@ export function previewFinancialChange(state: FinancialState, teacherId: string,
   const received = payments.reduce((total, payment) => total.plus(payment.amount), money("0"));
   if (received.gt(due)) throw new BusinessError("Cette correction créerait un montant reçu supérieur aux charges existantes. Elle est refusée pour conserver les encaissements ; vérifiez les écritures concernées.", 409);
   const plan = allocateFifo(charges, payments);
+  assertOpeningAllocationDates(state, plan, payments);
   const after = summarizeFinance(charges, payments, plan);
   const before = state.summary();
   const paidByCharge = new Map<string, Prisma.Decimal>();
@@ -122,12 +134,14 @@ export function previewFinancialChange(state: FinancialState, teacherId: string,
     const newlyAllocated = newPaymentId ? newByCharge.get(charge.id) ?? money("0") : paid.minus(wasPaid);
     if (paid.eq(wasPaid) && newlyAllocated.isZero() && previous?.amount === charge.amount) continue;
     const remaining = money(charge.amount).minus(paid);
-    allocations.push({ chargeId: charge.id, sessionDate: tunisDate(charge.startAt).format("YYYY-MM-DD"), startAt: charge.startAt,
+    const openingDate = charge.kind === "OPENING_BALANCE" ? previous?.openingDate ?? tunisDate(charge.startAt).format("YYYY-MM-DD") : null;
+    allocations.push({ chargeId: charge.id, kind: charge.kind ?? "SESSION", openingDate,
+      sessionDate: openingDate ?? tunisDate(charge.startAt).format("YYYY-MM-DD"), startAt: charge.startAt,
       amount: charge.amount, previouslyPaid: wasPaid.toFixed(3), allocated: newlyAllocated.toFixed(3), remaining: remaining.toFixed(3),
       status: remaining.isZero() ? "PAYEE" : paid.isZero() ? "NON_PAYEE" : "PARTIELLE" });
   }
   const token = hash({ teacherId, kind, request, state: {
-    charges: state.charges.map(value => [value.id, value.amount.toFixed(3), value.pricingSource, value.session.startAt.toISOString()]),
+    charges: state.charges.map(value => [value.id, value.kind ?? "SESSION", value.amount.toFixed(3), value.pricingSource, financialChargeStart(value).toISOString(), value.openingDate ? day(value.openingDate) : null]),
     payments: state.receipts.map(value => [value.id, value.amount.toFixed(3), day(value.paymentDate), value.createdAt.toISOString()]),
     allocations: [...state.allocationInputs].sort((a, b) => a.chargeId.localeCompare(b.chargeId) || a.paymentId.localeCompare(b.paymentId)),
   } });
@@ -176,6 +190,7 @@ export async function allocatePaymentsToCharges(tx: Transaction, teacherId: stri
   assertFinancialIntegrity(state);
   const { charges, payments } = financeArrays(state);
   const plan = allocateFifo(charges, payments);
+  assertOpeningAllocationDates(state, plan, payments);
   for (const item of plan) await tx.paymentAllocation.create({ data: { ...item, amount: money(item.amount),
     idempotencyKey: `fifo:${revisionId}:${item.paymentId}:${item.chargeId}` } });
 }
@@ -284,6 +299,7 @@ export async function getFinancialPeriod(input: unknown) {
     const cashReceived = state.receipts.filter(payment => day(payment.paymentDate) >= data.from && day(payment.paymentDate) <= data.to)
       .reduce((total, payment) => total.plus(payment.amount), money("0")).toFixed(3);
     const chargesCompleted = state.charges.filter(charge => {
+      if (charge.kind === "OPENING_BALANCE" || !charge.session) return false;
       const date = tunisDate(charge.session.completedAt ?? charge.chargedAt).format("YYYY-MM-DD");
       return date >= data.from && date <= data.to;
     }).reduce((total, charge) => total.plus(charge.amount), money("0")).toFixed(3);

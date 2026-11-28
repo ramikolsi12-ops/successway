@@ -32,7 +32,7 @@ npm.cmd run db:generate
 npm.cmd run db:migrate
 ```
 
-Les neuf migrations existantes sont appliquées à la base locale vérifiée ; la phase 5 réutilise AppSetting et n’ajoute aucune migration. La commande peut être relancée. Pour une première installation :
+Cette version ajoute la migration `20261128000900_opening_balances` pour les anciens soldes impayés. Appliquer les dix migrations avant de démarrer cette version ; les neuf migrations précédentes sont conservées. La commande peut être relancée. Pour une première installation :
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Initialize-Local.ps1
@@ -59,6 +59,7 @@ La navigation contient six entrées : Tableau de bord, Emploi du temps, Salles, 
 - Statuts Prévue, En cours, Terminée, Absent et Annulée. Le temps écoulé ne modifie jamais automatiquement un statut.
 - Prix par séance : tarif conventionné à la date locale, exception individuelle facultative et confirmation du prix à la finalisation.
 - Paiements en espèces : formulaire compact, aperçu serveur, affectation FIFO, règlements partiels ou complets, corrections auditées et historique.
+- Ancien impayé : reprise unique d’un solde depuis la fiche professeur avant son premier paiement, sans recréer les anciennes séances ; les règlements diminuent ensuite ce solde.
 - Tableau de bord mensuel : séances, statuts, salles et professeurs programmés, encaissements et montants restant à encaisser pour le mois sélectionné.
 
 ## Paiements et tarification

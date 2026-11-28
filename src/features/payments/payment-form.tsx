@@ -60,7 +60,7 @@ export function PaymentForm({ professors, professorId, payment, onClose, onSaved
     try {
       if (idempotency.current?.key !== payloadKey) idempotency.current = { key: payloadKey, id: createIdempotencyKey() };
       await apiRequest(payment ? `/api/payments/${payment.id}/correction` : "/api/payments", { method: "POST", body: JSON.stringify({ ...(payment ? correctionInput : input), previewToken: preview.token, idempotencyKey: idempotency.current.id, confirm: true }) });
-      message.success(payment ? "Le paiement a été corrigé. L’original et ses affectations restent consultables." : "Le paiement a été enregistré et réparti automatiquement sur les séances les plus anciennes.");
+      message.success(payment ? "Le paiement a été corrigé. L’original et ses affectations restent consultables." : "Le paiement a été enregistré et réparti automatiquement sur les dettes les plus anciennes.");
       router.refresh(); onClose();
       try { await onSaved(); } catch { message.warning("Le paiement est enregistré. Actualisez la page pour consulter les nouveaux soldes."); }
     } catch (cause) {
@@ -84,6 +84,7 @@ export function PaymentForm({ professors, professorId, payment, onClose, onSaved
         { key: "unpaid", label: "Séances non payées", children: before.unpaidSessions },
         { key: "remaining", label: "Reste à encaisser", children: formatMoney(before.remaining) },
       ]} />}
+      {before && <p className="muted">Le reste à encaisser inclut un éventuel ancien solde impayé. Le paiement règle automatiquement les dettes les plus anciennes.</p>}
       <div className="form-columns"><Form.Item label="Montant reçu (DT)" required validateStatus={amountError ? "error" : undefined} help={amountError ?? "Précision : 0,001 DT."}><Input value={fields.amount} disabled={saving || noOutstanding} onChange={event => change("amount", event.target.value.replace(",", "."))} onBlur={() => { if (amount) change("amount", amount); }} suffix="DT" inputMode="decimal" maxLength={16} placeholder="210,000" /></Form.Item>
         <Form.Item label="Date du paiement" required><DatePicker value={fields.paymentDate ? tunisDate(`${fields.paymentDate}T12:00:00+01:00`) : null} format="DD/MM/YYYY" allowClear={false} disabledDate={current => current.format("YYYY-MM-DD") > tunisDate().format("YYYY-MM-DD")} onChange={value => change("paymentDate", value?.format("YYYY-MM-DD") ?? "")} /></Form.Item></div>
       <Form.Item label="Note (facultative)"><Input.TextArea value={fields.notes} onChange={event => change("notes", event.target.value)} maxLength={4000} rows={2} /></Form.Item>

@@ -1,17 +1,20 @@
 import type { FinanceSummary, ProfessorRow } from "@/types/management";
 
 export type PricingSource = "HABITUEL" | "EXCEPTIONNEL";
+export type ChargeKind = "SESSION" | "OPENING_BALANCE";
 export type FinancialStatus = "PAYEE" | "PARTIELLE" | "NON_PAYEE" | "NON_APPLICABLE";
 export interface AllocationDetail {
+  kind: ChargeKind; openingDate: string | null;
   id: string; paymentId: string; chargeId: string; amount: string;
   paymentDate: string; paymentAmount: string;
-  sessionDate: string; sessionStartAt: string; sessionEndAt: string; sessionPrice: string;
-  classroomName: string; valid: boolean; voidReason: string | null; createdAt: string;
+  sessionDate: string; sessionStartAt: string | null; sessionEndAt: string | null; sessionPrice: string;
+  classroomName: string | null; valid: boolean; voidReason: string | null; createdAt: string;
 }
 export interface FinancialCharge {
-  id: string; sessionId: string; agendaId: string; teacherId: string;
-  sessionDate: string; startAt: string; endAt: string; classroomName: string;
-  type: "FIXE" | "PROVISOIRE"; amount: string; pricingSource: PricingSource;
+  id: string; kind: ChargeKind; sessionId: string | null; agendaId: string | null; teacherId: string;
+  openingDate: string | null; openingReason: string | null;
+  sessionDate: string; startAt: string; endAt: string | null; classroomName: string | null;
+  type: "FIXE" | "PROVISOIRE" | null; amount: string; pricingSource: PricingSource | null;
   paid: string; remaining: string; status: FinancialStatus; settledDate: string | null;
   allocations: AllocationDetail[];
   history: FinancialAudit[];
@@ -44,6 +47,7 @@ export interface PaymentInput {
   teacherId: string; amount: string; paymentDate: string; notes?: string | null;
 }
 export interface AllocationPreviewRow {
+  kind: ChargeKind; openingDate: string | null;
   chargeId: string; sessionDate: string; startAt: string; amount: string;
   previouslyPaid: string; allocated: string; remaining: string; status: FinancialStatus;
 }
