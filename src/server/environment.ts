@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 type Environment = Record<string, string | undefined>;
 
 /** Validation messages deliberately omit environment values and credentials. */
@@ -12,8 +14,10 @@ export function authenticationEnvironment(env: Environment = process.env) {
     throw new Error("NEXTAUTH_URL doit être une origine HTTP ou HTTPS sans identifiants ni chemin.");
   }
   const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-  if (env.NODE_ENV === "production" && url.protocol !== "https:" && !loopback) {
-    throw new Error("L’adresse de production doit utiliser HTTPS ; HTTP est réservé à l’exécution locale.");
+  const literalIp = isIP(url.hostname.replace(/^\[|\]$/g, "")) !== 0;
+  const allowHttpIp = env.ALLOW_INSECURE_HTTP === "true" && literalIp;
+  if (env.NODE_ENV === "production" && url.protocol !== "https:" && !loopback && !allowHttpIp) {
+    throw new Error("L’adresse de production doit utiliser HTTPS. Une IP en HTTP exige ALLOW_INSECURE_HTTP=true.");
   }
   return { secret, url, secureCookies: url.protocol === "https:" };
 }

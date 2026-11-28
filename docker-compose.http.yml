@@ -1,0 +1,7 @@
+# Explicit HTTP/IP mode: use together with docker-compose.prod.yml.
+# Set NEXTAUTH_URL=http://YOUR_VPS_IP and ALLOW_INSECURE_HTTP=true in
+# .env.production. The database stays private; localhost:3000 is preserved.
+services:
+  app:
+    ports:
+      - "0.0.0.0:80:3000"

@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Alert, App, Checkbox, Descriptions, Form, Input, Modal, Radio } from "antd";
 import { apiRequest } from "@/lib/api-client";
+import { createIdempotencyKey } from "@/lib/idempotency-key";
 import { tunisDate } from "@/lib/dates";
 import type { AgendaEvent } from "@/types/agenda";
 import type { CancellationScope } from "./replacement-draft";
@@ -32,9 +33,9 @@ export function CancellationModal({ event, onClose, onCancelled }: {
     if (!values) { submitting.current = false; return; }
     const input: { scope: CancellationScope; reason: string | null; confirm: true } = { scope: event.type === "FIXE" ? values.scope : "OCCURRENCE", reason: values.reason?.trim() || null, confirm: true };
     const signature = JSON.stringify(input);
-    if (command.current?.signature !== signature) command.current = { signature, idempotencyKey: crypto.randomUUID() };
     setSaving(true); setError(null);
     try {
+      if (command.current?.signature !== signature) command.current = { signature, idempotencyKey: createIdempotencyKey() };
       const cancelled = await apiRequest<AgendaEvent>(`/api/agenda/events/${encodeURIComponent(event.id)}/cancel`, {
         method: "POST", body: JSON.stringify({ ...input, idempotencyKey: command.current.idempotencyKey }),
       });

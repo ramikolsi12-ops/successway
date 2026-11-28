@@ -4,6 +4,8 @@ Application locale d’administration d’un centre privé en Tunisie, en franç
 
 Le déploiement Docker de production sur Ubuntu est décrit dans [DEPLOYMENT.md](DEPLOYMENT.md), pour `gestion.successway.tn` et `/opt/successway`. Il utilise une configuration distincte du démarrage local ci-dessous.
 
+Le même guide propose un accès HTTP par IP activé explicitement avec `docker-compose.http.yml`. Cette option conserve la base privée et les données existantes ; elle transmet les identifiants sans chiffrement.
+
 ## Démarrer sous Windows
 
 Prérequis : Node.js 22.12+ sur la branche 22, ou Node.js 24 ; npm ; Docker Desktop démarré en mode conteneurs Linux.

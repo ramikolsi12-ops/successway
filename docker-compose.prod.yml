@@ -74,6 +74,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Configurez DATABASE_URL dans .env.production}
       NEXTAUTH_URL: ${NEXTAUTH_URL:?Configurez NEXTAUTH_URL dans .env.production}
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?Configurez NEXTAUTH_SECRET dans .env.production}
+      ALLOW_INSECURE_HTTP: ${ALLOW_INSECURE_HTTP:-false}
       TZ: Africa/Tunis
       NEXT_TELEMETRY_DISABLED: "1"
     ports:

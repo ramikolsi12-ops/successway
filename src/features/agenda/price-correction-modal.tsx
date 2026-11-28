@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Alert, App, Button, Checkbox, Descriptions, Form, Input, Modal, Table } from "antd";
 import { ApiError, apiRequest } from "@/lib/api-client";
+import { createIdempotencyKey } from "@/lib/idempotency-key";
 import { formatMoney } from "@/lib/format";
 import { tunisDate } from "@/lib/dates";
 import type { AgendaEvent } from "@/types/agenda";
@@ -33,7 +34,7 @@ export function PriceCorrectionModal({ event, onClose, onCorrected }: {
         const next = await apiRequest<CorrectionPreview>(`/api/agenda/events/${encodeURIComponent(event.id)}/price-preview`, { method: "POST", body: JSON.stringify(input) });
         setPreview(next); setConfirmed(false);
       } else {
-        idempotencyKey.current ??= crypto.randomUUID();
+        idempotencyKey.current ??= createIdempotencyKey();
         await apiRequest(`/api/agenda/events/${encodeURIComponent(event.id)}/price`, { method: "PATCH", body: JSON.stringify({ ...input, previewToken: preview!.token, idempotencyKey: idempotencyKey.current, confirm: true }) });
         message.success("Le tarif de la séance a été corrigé avec succès. Les affectations ont été recalculées.");
         onClose(); await onCorrected();

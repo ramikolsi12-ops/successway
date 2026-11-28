@@ -2,11 +2,137 @@
 
 Ce guide prépare l’installation dans `/opt/successway` sur le VPS Contabo Ubuntu 24.04 prévu pour l’application : 4 vCPU, 8 Go de RAM et 100 Go de stockage. Docker Engine et le plugin Docker Compose doivent déjà être installés. Les commandes ci-dessous sont des commandes **Bash à exécuter sur ce serveur**, après relecture de leur cible ; elles n’ont pas été exécutées sur le VPS pendant cette phase.
 
-L’origine canonique prévue est `https://gestion.successway.tn`. Cette phase prépare uniquement les conteneurs. Elle ne configure ni Apache, ni DNS, ni certificat TLS, ni sauvegarde Google Drive, ni pipeline GitLab CI/CD. Le domaine HTTPS ne devient donc pas accessible par la seule exécution de ce guide. La vérification de cette étape s’effectue localement sur le serveur avec `http://127.0.0.1:3000/api/health`.
+La configuration par défaut conserve l’origine `https://gestion.successway.tn` et ne publie l’application que sur le loopback du VPS. Faire pointer le DNS vers l’IP ne suffit pas à rendre ce mode accessible : il faut ensuite un reverse proxy, comme Apache, et un certificat TLS. Ce guide ne configure ni Apache, ni DNS, ni TLS, ni sauvegarde Google Drive, ni pipeline GitLab CI/CD. L’option ci-dessous permet séparément un accès HTTP direct par l’IP, sans DNS ni reverse proxy.
+
+## Option : accès direct en HTTP par l’IP du VPS
+
+Utiliser cette section uniquement si l’accès souhaité est `http://IP_DU_VPS`. Le mode HTTPS reste le choix par défaut des fichiers fournis. Remplacer **`IP_DU_VPS` par l’adresse IPv4 publique réelle du VPS**, sans chemin et sans `:3000` : cette option publie le port public `80`. Le fichier `docker-compose.http.yml` s’ajoute au fichier de production ; il conserve le port privé `127.0.0.1:3000` et le même volume PostgreSQL. Utiliser Docker Compose 2.20 ou ultérieur.
+
+**En HTTP, les identifiants, les sessions et les données transitent sans chiffrement et peuvent être interceptés.** Les cookies de session ne portent alors pas l’attribut `Secure`. [Documentation NextAuth sur les cookies](https://next-auth.js.org/configuration/options#usesecurecookies).
+
+Sur une première publication, le port TCP `80` doit être libre sur le VPS et autorisé pour les clients souhaités dans les règles réseau du fournisseur, si elles sont activées. Conserver les accès SSH existants. Les ports publiés par Docker peuvent contourner les règles habituelles UFW : ne pas considérer UFW seul comme un filtrage suffisant de ces ports. [Documentation Docker sur UFW](https://docs.docker.com/engine/network/packet-filtering-firewalls/#docker-and-ufw).
+
+### Configurer l’origine sans remplacer les secrets
+
+Après avoir cloné ou mis à jour le dépôt dans `/opt/successway` avec les fichiers de cette version :
+
+```bash
+cd /opt/successway
+set +x
+if [[ ! -e .env.production && ! -L .env.production ]]; then
+  bash scripts/docker/create-production-env.sh
+fi
+chmod 600 .env.production
+nano .env.production
+```
+
+Dans l’éditeur, modifier **uniquement** l’origine et l’option suivante ; ajouter la seconde ligne si elle n’existe pas :
+
+```dotenv
+NEXTAUTH_URL=http://IP_DU_VPS
+ALLOW_INSECURE_HTTP=true
+```
+
+Conserver exactement `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_PASSWORD`, `DATABASE_URL` et `NEXTAUTH_SECRET` s’ils existent déjà. Ne pas recopier le modèle, ne pas régénérer les secrets et ne pas supprimer le volume pour changer d’adresse. L’autorisation HTTP exige exactement `true` et une IP littérale ; elle n’autorise pas un domaine distant en HTTP. Si `nano` n’est pas disponible, utiliser l’éditeur habituel du serveur.
+
+### Construire et lancer en mode HTTP
+
+```bash
+(
+  set -euo pipefail
+  cd /opt/successway
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml config --quiet
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml build app migrate
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml up -d --wait app
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml ps -a
+)
+```
+
+Les migrations restent obligatoires avant le démarrage de l’application. Si l’installation contient déjà un administrateur, conserver ce compte. Sinon, après la réussite des migrations :
+
+```bash
+cd /opt/successway
+docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml --profile tools run --rm --no-deps admin
+```
+
+Les deux saisies du mot de passe sont masquées. `--no-deps` évite de relancer les migrations pendant que l’application fonctionne ; la base et les migrations doivent donc déjà être prêtes. Sans terminal interactif Docker, utiliser cette variante stdin :
+
+```bash
+(
+  set +x
+  set -euo pipefail
+  cd /opt/successway
+  IFS= read -r -s -p 'Nouveau mot de passe administrateur : ' production_admin_password
+  printf '\n'
+  printf '%s\n' "$production_admin_password" | docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml --profile tools run --rm --no-deps -T admin
+  unset production_admin_password
+)
+```
+
+### Vérifier l’accès par IP
+
+```bash
+cd /opt/successway
+curl --fail --silent --show-error http://127.0.0.1:3000/api/health
+docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml ps -a
+docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml logs --tail=100 app migrate db
+```
+
+Le contrôle local attendu est `200` avec `{"status":"ok"}`. `ps` doit montrer le port public `80` pour l’application et aucun port PostgreSQL publié. Ouvrir ensuite **`http://IP_DU_VPS`** dans le navigateur, avec la même adresse que `NEXTAUTH_URL`, puis se connecter. Aucun enregistrement DNS, Apache ou certificat n’est nécessaire pour cette option HTTP. Ces vérifications sur le VPS restent à exécuter ; elles ne sont pas un résultat de déploiement déjà réalisé.
+
+### Arrêter, redémarrer ou mettre à jour le mode HTTP
+
+Conserver les deux fichiers Compose dans chaque commande de ce mode. Pour un simple arrêt et redémarrage :
+
+```bash
+cd /opt/successway
+docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml stop app
+docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml up -d --wait app
+```
+
+Pour une mise à jour du dépôt et des images, conserver les mêmes secrets et prévoir la même maintenance et sauvegarde que pour le mode HTTPS :
+
+```bash
+(
+  set -euo pipefail
+  cd /opt/successway
+  previous_commit="$(git rev-parse HEAD)"
+  previous_app_image="$(docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml images -q app)"
+  test -n "$previous_app_image"
+  previous_app_tag="successway-app:avant-$(date -u +%Y%m%dT%H%M%SZ)"
+  docker image tag "$previous_app_image" "$previous_app_tag"
+  printf 'Version précédente : %s\nImage conservée : %s\n' "$previous_commit" "$previous_app_tag"
+
+  git pull --ff-only
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml config --quiet
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml build app migrate
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml up -d --wait db
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml stop app
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml up --no-deps --force-recreate --exit-code-from migrate migrate
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml up -d --wait app
+  curl --fail --silent --show-error http://127.0.0.1:3000/api/health
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml ps -a
+)
+```
+
+L’application est arrêtée avant les migrations ; une erreur empêche son redémarrage. Le projet reste `successway` et le volume `successway_postgres_data` est conservé.
+
+### Passer ensuite au domaine HTTPS
+
+Conserver les secrets et le volume existants. Dans `.env.production`, définir `NEXTAUTH_URL=https://gestion.successway.tn` et `ALLOW_INSECURE_HTTP=false`, puis revenir au seul fichier de production :
+
+```bash
+cd /opt/successway
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --wait app
+```
+
+La recréation de l’application retire sa publication HTTP sur le port 80, ce qui libère ce port pour le futur Apache. L’application reste disponible pour le reverse proxy sur `127.0.0.1:3000`. Le domaine exige ensuite son enregistrement DNS, un VirtualHost Apache transmettant les requêtes à cette adresse et un certificat TLS. Ces configurations serveur restent à réaliser séparément.
+
+Les sections de commandes ci-dessous décrivent la **configuration HTTPS par défaut**, avec le seul fichier de production ; ne pas mélanger ces commandes avec celles du mode HTTP/IP.
 
 ## Organisation et persistance
 
-- `app` exécute la compilation Next.js de production avec un utilisateur non privilégié. Le processus écoute sur `0.0.0.0:3000` dans son conteneur ; seul `127.0.0.1:3000` est publié sur le VPS.
+- `app` exécute la compilation Next.js de production avec un utilisateur non privilégié. Le processus écoute sur `0.0.0.0:3000` dans son conteneur. La configuration par défaut publie uniquement `127.0.0.1:3000` ; l’option HTTP/IP ajoute `0.0.0.0:80`.
 - `db` utilise PostgreSQL 17. Son port n’est pas publié sur l’hôte. Les services communiquent par leur réseau Docker ; l’application utilise le nom de service `db`, pas `localhost`, pour joindre PostgreSQL.
 - `migrate` applique les migrations Prisma dans un conteneur ponctuel distinct. L’application attend la disponibilité de PostgreSQL et la réussite des migrations avant de démarrer.
 - `admin`, dans le profil `tools`, sert uniquement à l’initialisation contrôlée du premier administrateur. Il ne s’exécute pas à chaque démarrage.
@@ -54,7 +180,8 @@ La configuration de production doit rester dans `/opt/successway/.env.production
 | `POSTGRES_USER`, `POSTGRES_DB` | Compte et base initialisés par PostgreSQL lors de la première création du volume. |
 | `POSTGRES_PASSWORD` | Secret aléatoire propre à cette base de production. |
 | `DATABASE_URL` | Connexion interne à `db:5432`, cohérente avec les trois variables PostgreSQL. |
-| `NEXTAUTH_URL` | `https://gestion.successway.tn`, sans chemin. |
+| `NEXTAUTH_URL` | `https://gestion.successway.tn` par défaut ; une origine HTTP avec IP littérale seulement dans le mode optionnel décrit plus haut. |
+| `ALLOW_INSECURE_HTTP` | `false` par défaut ; exactement `true` pour autoriser volontairement HTTP sur une IP distante en production. |
 | `NEXTAUTH_SECRET` | Secret aléatoire distinct du mot de passe PostgreSQL, d’au moins 32 caractères. |
 | `ADMIN_IDENTIFIER` | Identifiant du premier administrateur, utilisé par l’outil d’initialisation. |
 | `APP_IMAGE_TAG` | Tag des images locales, `production` par défaut. |
@@ -64,21 +191,23 @@ La configuration de production doit rester dans `/opt/successway/.env.production
 
 Le mot de passe administrateur n’appartient pas au fichier `.env.production`. Sa saisie se fait uniquement lors de l’initialisation, sans valeur passée sur la ligne de commande, dans l’historique Bash ou dans les journaux.
 
-Ne pas afficher le contenu du fichier de secrets. Pour vérifier une configuration Compose, utiliser sa validation silencieuse plutôt qu’un rendu complet qui afficherait les variables interpolées. Ne pas utiliser `set -x` pendant les opérations de configuration. Ne pas modifier les secrets PostgreSQL d’un volume déjà initialisé en éditant simplement le fichier : les variables d’initialisation ne changent pas le mot de passe d’un rôle existant.
+Ne pas recopier les secrets dans une sortie de commande, des journaux ou une conversation. Pour vérifier une configuration Compose, utiliser sa validation silencieuse plutôt qu’un rendu complet qui afficherait les variables interpolées. Ne pas utiliser `set -x` pendant les opérations de configuration. Ne pas modifier les secrets PostgreSQL d’un volume déjà initialisé en éditant simplement le fichier : les variables d’initialisation ne changent pas le mot de passe d’un rôle existant.
 
 Sur la première installation, générer le fichier avec le script fourni. Il utilise `openssl rand -hex 32` pour PostgreSQL et `openssl rand -hex 48` pour l’authentification, écrit directement les valeurs dans le fichier avec un masque `077`, applique `600` et n’affiche aucun secret. Il refuse d’écraser un fichier existant, y compris un lien symbolique. Ne pas copier au préalable le modèle `.env.production.example` vers sa destination : il contient des valeurs d’exemple et empêcherait cette génération.
 
 ```bash
 cd /opt/successway
 set +x
-bash scripts/docker/create-production-env.sh
+if [[ ! -e .env.production && ! -L .env.production ]]; then
+  bash scripts/docker/create-production-env.sh
+fi
 stat -c '%a %U %n' .env.production
 docker compose --env-file .env.production -f docker-compose.prod.yml config --quiet
 ```
 
 Le résultat de `stat` doit indiquer `600`. Pour une installation déjà configurée, conserver son fichier et ses secrets ; exécuter seulement la vérification des permissions et la validation Compose. La validation silencieuse contrôle le fichier Compose et ses variables requises ; elle ne remplace pas le contrôle de connexion effectué au démarrage.
 
-## Construire et démarrer
+## Construire et démarrer — configuration HTTPS
 
 Depuis le dépôt configuré :
 
@@ -96,7 +225,7 @@ La construction produit l’image d’application et l’image d’outillage. La
 
 Si la construction ou les migrations échouent, arrêter cette procédure et examiner les journaux. Ne pas démarrer manuellement l’application en contournant ses dépendances. Ne pas remplacer ces commandes par le Compose local `compose.yaml`, qui a un autre projet et une autre publication PostgreSQL.
 
-## Premier administrateur
+## Premier administrateur — configuration HTTPS
 
 L’outil `node scripts/docker/init-admin.mjs` vérifie d’abord si un administrateur existe déjà. Si c’est le cas, il termine sans demander de mot de passe et sans réinitialiser le compte ou les paramètres existants. Sur une base neuve, il utilise l’initialisation existante pour créer l’administrateur et les salles de référence, avec un mot de passe de 12 à 256 caractères.
 
@@ -127,7 +256,7 @@ Si le terminal Docker ne permet pas la saisie interactive, cette variante Bash t
 
 Cette variante stdin ne demande pas de confirmation ; utiliser de préférence le terminal interactif à deux saisies. Aucun mot de passe ne doit être ajouté après `admin`, fourni avec `-e`, enregistré dans `.env.production` ou écrit dans une commande Git.
 
-## Vérification de l’étape
+## Vérification de l’étape — configuration HTTPS
 
 Le contrôle attendu est la disponibilité des conteneurs, l’application des migrations, l’initialisation d’un administrateur sur une base neuve et la réponse du contrôle de santé local. Un code HTTP 200 sur ce contrôle ne prouve ni l’accès HTTPS public, ni la configuration d’Apache, ni le fonctionnement d’une sauvegarde.
 
@@ -145,9 +274,9 @@ Le contrôle HTTP doit répondre `200` avec `{"status":"ok"}`. La commande `port
 
 Ce contrôle ne compare pas la liste des migrations du dépôt à celle de la base et n’exige pas la présence d’un compte administrateur. La réussite du service `migrate` et l’initialisation du compte restent donc deux vérifications distinctes obligatoires.
 
-L’authentification reste configurée avec l’origine HTTPS canonique et des cookies sécurisés. Ne pas changer cette origine pour contourner l’absence du reverse proxy : la vérification du formulaire de connexion sur le domaine public attend sa configuration lors de l’étape correspondante.
+Dans cette configuration par défaut, l’authentification conserve l’origine HTTPS canonique et des cookies sécurisés. Le formulaire de connexion sur le domaine public attend le reverse proxy et TLS. Pour l’option d’accès direct par IP, utiliser ensemble l’origine HTTP, son autorisation explicite et le fichier Compose supplémentaire, comme décrit au début du guide.
 
-## Arrêt, maintenance et conservation des données
+## Arrêt, maintenance et conservation des données — configuration HTTPS
 
 Pour arrêter seulement l’application, ou arrêter les services sans retirer leur volume :
 
@@ -174,7 +303,7 @@ Ne pas lancer `docker compose down --volumes`, `docker volume prune`, `prisma mi
 
 Une mise à jour doit construire la nouvelle image, arrêter l’ancienne application avant les migrations, appliquer celles-ci puis redémarrer l’application uniquement après leur réussite. En cas d’échec d’une migration, conserver l’application arrêtée et examiner l’erreur sans supprimer les données ni marquer arbitrairement la migration comme appliquée.
 
-## Mise à jour du dépôt et des conteneurs
+## Mise à jour du dépôt et des conteneurs — configuration HTTPS
 
 Prévoir une fenêtre de maintenance et disposer d’une sauvegarde exploitable avant une mise à jour comportant des migrations sur des données réelles. La création d’un système de sauvegarde est hors de cette phase. Le bloc suivant conserve une référence à l’ancienne image, construit la nouvelle pendant que l’ancienne tourne encore, puis arrête l’application avant toute migration. Son sous-shell s’arrête à la première erreur.
 

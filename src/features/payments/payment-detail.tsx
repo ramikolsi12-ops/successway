@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Alert, App, Button, Collapse, Descriptions, Drawer, Empty, Form, Input, Modal, Space, Spin, Tag } from "antd";
 import { apiRequest } from "@/lib/api-client";
+import { createIdempotencyKey } from "@/lib/idempotency-key";
 import { tunisDate } from "@/lib/dates";
 import { formatDateOnly, formatMoney } from "@/lib/format";
 import { AllocationPreview, AllocationsTable, conflictPreview } from "./finance-ui";
@@ -59,8 +60,8 @@ function CancelPayment({ payment, onClose, onSaved }: { payment: FinancialPaymen
   async function cancel() {
     if (!preview || savingRef.current) return;
     savingRef.current = true; setSaving(true); setError(null);
-    if (requestKey.current?.reason !== cleanedReason) requestKey.current = { reason: cleanedReason, id: crypto.randomUUID() };
     try {
+      if (requestKey.current?.reason !== cleanedReason) requestKey.current = { reason: cleanedReason, id: createIdempotencyKey() };
       await apiRequest(`/api/payments/${payment.id}/cancel`, { method: "POST", body: JSON.stringify({ reason: cleanedReason, previewToken: preview.token, idempotencyKey: requestKey.current.id, confirm: true }) });
       message.success("Le paiement a été annulé et les affectations ont été recalculées.");
       router.refresh(); onClose();

@@ -46,6 +46,15 @@ describe("Protection HTTP avant les routes", () => {
     expect((await proxy(new NextRequest("https://centre.example/paiements"))).headers.get("x-middleware-next")).toBe("1");
     expect(token).toHaveBeenCalledWith(expect.objectContaining({ secureCookie: true }));
   });
+  it("lit les cookies HTTP uniquement pour une origine IP explicitement autorisée", async () => {
+    token.mockResolvedValue({ adminId: "id" });
+    vi.stubEnv("NEXTAUTH_URL", "http://203.0.113.10");
+    vi.stubEnv("ALLOW_INSECURE_HTTP", "true");
+    const response = await proxy(new NextRequest("http://203.0.113.10/paiements"));
+    expect(response.headers.get("x-middleware-next")).toBe("1");
+    expect(token).toHaveBeenCalledWith(expect.objectContaining({ secureCookie: false }));
+    expect(response.headers.get("content-security-policy")).not.toContain("unsafe-eval");
+  });
   it("garde une politique stable en développement et autorise la connexion Fast Refresh du même serveur", async () => {
     vi.stubEnv("NODE_ENV", "development");
     const first = await proxy(new NextRequest("http://localhost:3000/connexion", { headers: { "x-nonce": "impose-par-client" } }));

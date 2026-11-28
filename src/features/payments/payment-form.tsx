@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Alert, App, DatePicker, Descriptions, Form, Input, Modal, Select, Spin } from "antd";
 import { apiRequest } from "@/lib/api-client";
+import { createIdempotencyKey } from "@/lib/idempotency-key";
 import { tunisDate } from "@/lib/dates";
 import { formatDateOnly, formatMoney } from "@/lib/format";
 import { AllocationPreview, compareMoney, conflictPreview, normalizedAmount, sumMoney } from "./finance-ui";
@@ -56,8 +57,8 @@ export function PaymentForm({ professors, professorId, payment, onClose, onSaved
   async function save() {
     if (savingRef.current || !preview || !ready) return;
     savingRef.current = true; setSaving(true); setError(null);
-    if (idempotency.current?.key !== payloadKey) idempotency.current = { key: payloadKey, id: crypto.randomUUID() };
     try {
+      if (idempotency.current?.key !== payloadKey) idempotency.current = { key: payloadKey, id: createIdempotencyKey() };
       await apiRequest(payment ? `/api/payments/${payment.id}/correction` : "/api/payments", { method: "POST", body: JSON.stringify({ ...(payment ? correctionInput : input), previewToken: preview.token, idempotencyKey: idempotency.current.id, confirm: true }) });
       message.success(payment ? "Le paiement a été corrigé. L’original et ses affectations restent consultables." : "Le paiement a été enregistré et réparti automatiquement sur les séances les plus anciennes.");
       router.refresh(); onClose();

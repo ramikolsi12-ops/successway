@@ -11,6 +11,23 @@ describe("Configuration et sécurité de production", () => {
     expect(authenticationEnvironment({ ...environment, NEXTAUTH_URL: "https://centre.example" }).secureCookies).toBe(true);
     expect(() => authenticationEnvironment({ ...environment, NEXTAUTH_URL: "http://centre.example" })).toThrow("HTTPS");
   });
+  it("autorise HTTP sur une IP uniquement avec le choix explicite exact", () => {
+    for (const flag of [undefined, "false", "1", "TRUE"]) {
+      expect(() => authenticationEnvironment({ ...environment, NEXTAUTH_URL: "http://203.0.113.10", ALLOW_INSECURE_HTTP: flag })).toThrow("ALLOW_INSECURE_HTTP");
+    }
+    for (const url of ["http://203.0.113.10", "http://[2001:db8::10]:8080"]) {
+      const configured = authenticationEnvironment({ ...environment, NEXTAUTH_URL: url, ALLOW_INSECURE_HTTP: "true" });
+      expect(configured.url.origin).toBe(url);
+      expect(configured.secureCookies).toBe(false);
+    }
+  });
+  it("garde HTTPS et la validation des origines même en mode HTTP explicite", () => {
+    const configured = { ...environment, ALLOW_INSECURE_HTTP: "true" };
+    expect(authenticationEnvironment({ ...configured, NEXTAUTH_URL: "https://gestion.successway.tn" }).secureCookies).toBe(true);
+    for (const url of ["http://centre.example", "http://203.0.113.10/chemin", "http://user:secret@203.0.113.10"]) {
+      expect(() => authenticationEnvironment({ ...configured, NEXTAUTH_URL: url })).toThrow();
+    }
+  });
   it("refuse les secrets absents ou d’exemple et les URL ambiguës sans exposer les valeurs", () => {
     for (const secret of [undefined, "court", "GENERATE_AT_LEAST_32_RANDOM_BYTES"]) expect(() => authenticationEnvironment({ ...environment, NEXTAUTH_SECRET: secret })).toThrow("NEXTAUTH_SECRET");
     for (const url of [undefined, "javascript:alert(1)", "https://user:secret@example.com", "https://example.com/chemin", "https://example.com?token=secret"]) {

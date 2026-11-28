@@ -1,7 +1,7 @@
 /**
  * Validation HTTP Node uniquement, destinée à une installation locale jetable.
  * PRODUCTION_TEST_URL pointe vers le port HTTP publié sur loopback ; NEXTAUTH_URL
- * est l’origine HTTPS canonique simulée par Host/Origin/X-Forwarded-*. Le jar
+ * est l’origine canonique simulée par Host/Origin/X-Forwarded-*. Le jar
  * transmet volontairement les cookies Secure sur ce transport local : ce test
  * ne vérifie ni un vrai certificat TLS, ni le comportement d’un navigateur.
  * Le mot de passe de test arrive sur une seule ligne stdin, jamais dans argv/env.
@@ -9,6 +9,7 @@
  * isolé ; aucune donnée métier, financière, configuration ou image n’est écrite.
  */
 import http from "node:http";
+import { isIP } from "node:net";
 
 function requireCondition(condition, message) {
   if (!condition) throw new Error(message);
@@ -60,8 +61,11 @@ async function validate() {
   requireCondition(target.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(target.hostname)
     && target.pathname === "/" && !target.username && !target.password && !target.search && !target.hash,
   "PRODUCTION_TEST_URL doit être une origine HTTP locale sur loopback pour une installation jetable.");
-  requireCondition(canonical.protocol === "https:" && canonical.pathname === "/" && !canonical.username && !canonical.password && !canonical.search && !canonical.hash,
-    "NEXTAUTH_URL doit être l’origine HTTPS canonique, sans chemin ni identifiants.");
+  const secureCookies = canonical.protocol === "https:";
+  const explicitHttpIp = canonical.protocol === "http:" && process.env.ALLOW_INSECURE_HTTP === "true"
+    && isIP(canonical.hostname.replace(/^\[|\]$/g, "")) !== 0;
+  requireCondition((secureCookies || explicitHttpIp) && canonical.pathname === "/" && !canonical.username && !canonical.password && !canonical.search && !canonical.hash,
+    "NEXTAUTH_URL doit être une origine HTTPS, ou une IP HTTP avec ALLOW_INSECURE_HTTP=true.");
   const identifier = process.env.ADMIN_IDENTIFIER;
   requireCondition(typeof identifier === "string" && identifier.trim().length >= 3, "ADMIN_IDENTIFIER doit désigner le compte de test isolé.");
   let password = await readPassword();
@@ -75,7 +79,7 @@ async function validate() {
     requireCondition(destination.origin === target.origin, "La validation ne peut pas contacter une autre origine.");
     const payload = body instanceof URLSearchParams ? body.toString() : body;
     const headers = { Host: canonical.host, Origin: origin, "X-Forwarded-Host": canonical.host,
-      "X-Forwarded-Proto": "https", Accept: "application/json" };
+      "X-Forwarded-Proto": canonical.protocol.slice(0, -1), Accept: "application/json" };
     if (cookies.size) headers.Cookie = [...cookies].map(([name, cookie]) => `${name}=${cookie.value}`).join("; ");
     if (payload !== undefined) {
       headers["Content-Type"] = body instanceof URLSearchParams ? "application/x-www-form-urlencoded" : "application/json";
@@ -127,15 +131,18 @@ async function validate() {
     password = "";
     authenticated = [...jar.keys()].some(name => name.includes("next-auth.session-token"));
     requireCondition(login.status === 200 && typeof json(login, "connexion").url === "string", "La connexion du compte de test a échoué.");
-    const sessionCookies = [...jar.keys()].filter(name => /^__Secure-next-auth\.session-token(?:\.\d+)?$/.test(name));
-    requireCondition(sessionCookies.length > 0, "La connexion n’a créé aucun cookie de session sécurisé.");
+    const sessionPattern = secureCookies ? /^__Secure-next-auth\.session-token(?:\.\d+)?$/ : /^next-auth\.session-token(?:\.\d+)?$/;
+    const sessionCookies = [...jar.keys()].filter(name => sessionPattern.test(name));
+    requireCondition(sessionCookies.length > 0, "Le cookie de session ne correspond pas au protocole configuré.");
     authenticated = true; checks++;
     const authenticationCookies = [...jar].filter(([name]) => name.includes("next-auth."));
-    requireCondition(authenticationCookies.length > 0 && authenticationCookies.every(([, cookie]) => cookie.attributes.has("secure")
+    requireCondition(authenticationCookies.length > 0 && authenticationCookies.every(([, cookie]) => cookie.attributes.has("secure") === secureCookies
       && cookie.attributes.has("httponly") && cookie.attributes.get("samesite")?.toLowerCase() === "lax"),
-    "Les cookies d’authentification n’ont pas tous les attributs Secure, HttpOnly et SameSite=Lax.");
-    requireCondition(jar.has("__Host-next-auth.csrf-token") && jar.get("__Host-next-auth.csrf-token").attributes.get("path") === "/"
-      && !jar.get("__Host-next-auth.csrf-token").attributes.has("domain"), "Le cookie CSRF ne respecte pas son préfixe sécurisé __Host-."); checks++;
+    "Les attributs de cookies ne correspondent pas au protocole configuré, HttpOnly et SameSite=Lax.");
+    const csrfName = secureCookies ? "__Host-next-auth.csrf-token" : "next-auth.csrf-token";
+    requireCondition(jar.has(csrfName) && jar.get(csrfName).attributes.get("path") === "/"
+      && !jar.get(csrfName).attributes.has("domain"), "Le cookie CSRF ne respecte pas la politique attendue.");
+    if (!secureCookies) requireCondition(authenticationCookies.every(([name]) => !/^__Secure-|^__Host-/.test(name)), "Un préfixe HTTPS est utilisé sur HTTP."); checks++;
 
     const session = await request("/api/auth/session");
     const user = session.status === 200 ? json(session, "session").user : null;

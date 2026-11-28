@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { Alert, App, Descriptions, Form, Modal } from "antd";
 import { apiRequest } from "@/lib/api-client";
+import { createIdempotencyKey } from "@/lib/idempotency-key";
 import { tunisDate } from "@/lib/dates";
 import { formatMoney } from "@/lib/format";
 import type { AgendaEvent } from "@/types/agenda";
@@ -37,9 +38,9 @@ export function CompletionModal({ event, onClose, onCompleted }: {
     const priceOverride = values.exceptional ? normalizeSessionPrice(values.priceOverride) : null;
     const signature = JSON.stringify({ priceOverride });
     if (commandPrice.current !== signature) { commandPrice.current = signature; idempotencyKey.current = null; }
-    idempotencyKey.current ??= crypto.randomUUID();
     setSaving(true); setError(null);
     try {
+      idempotencyKey.current ??= createIdempotencyKey();
       await apiRequest(`/api/agenda/events/${encodeURIComponent(event.id)}/status`, {
         method: "PATCH", body: JSON.stringify({ status: "TERMINEE", confirm: true,
           priceOverride, expectedPrice: finalAmount, idempotencyKey: idempotencyKey.current }),
