@@ -6,6 +6,8 @@ Le déploiement Docker de production sur Ubuntu est décrit dans [DEPLOYMENT.md]
 
 Le même guide propose un accès HTTP par IP activé explicitement avec `docker-compose.http.yml`. Cette option conserve la base privée et les données existantes ; elle transmet les identifiants sans chiffrement.
 
+Un compte supplémentaire, par exemple **secretaire**, peut disposer des mêmes droits avec son propre mot de passe. Sa création depuis le VPS est décrite dans [DEPLOYMENT.md](DEPLOYMENT.md#ajouter-un-compte-secrétaire-avec-tous-les-droits) et conserve les données existantes.
+
 ## Démarrer sous Windows
 
 Prérequis : Node.js 22.12+ sur la branche 22, ou Node.js 24 ; npm ; Docker Desktop démarré en mode conteneurs Linux.

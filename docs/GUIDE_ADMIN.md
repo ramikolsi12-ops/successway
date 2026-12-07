@@ -96,7 +96,13 @@ Dans la fiche du professeur, l’onglet **Paiements** permet de filtrer les séa
 
 Dans **Paramètres** → **Sécurité du compte**, saisissez **Mot de passe actuel**, **Nouveau mot de passe** et **Confirmer le nouveau mot de passe**. Le nouveau mot de passe doit comporter de 12 à 256 caractères et être différent du précédent. Cliquez sur **Modifier le mot de passe**.
 
-Après réussite, toutes les sessions existantes sont invalidées. Reconnectez-vous avec le nouveau mot de passe. Si le mot de passe actuel est incorrect ou si les deux saisies diffèrent, la modification est refusée.
+Après réussite, toutes les sessions existantes de votre compte sont invalidées. Reconnectez-vous avec le nouveau mot de passe. Les sessions des autres comptes restent valides. Si le mot de passe actuel est incorrect ou si les deux saisies diffèrent, la modification est refusée.
+
+## Compte secrétaire avec les mêmes droits
+
+Le responsable du VPS peut créer un compte personnel **secretaire**, selon [la procédure de déploiement](../DEPLOYMENT.md#ajouter-un-compte-secrétaire-avec-tous-les-droits). Ce compte dispose de toutes les fonctions et des mêmes droits que l’administrateur actuel. Chaque personne utilise son propre identifiant et mot de passe ; les données du centre sont partagées, tandis que les paiements et actions sont attribués au compte connecté.
+
+Connectez-vous sur la même page de connexion avec l’identifiant `secretaire` et le mot de passe choisi à sa création. La secrétaire peut changer son propre mot de passe depuis **Paramètres → Sécurité du compte**. Pour utiliser simultanément les deux comptes sur un même ordinateur, utilisez des profils de navigateur distincts ou des navigateurs différents : un profil partage le même cookie de connexion.
 
 ## Informations, logo et horaires du centre
 

@@ -24,13 +24,14 @@ describe("Fondation PostgreSQL", () => {
   });
   it("préserve le compte et les salles quand l’initialisation est répétée", async () => {
     const before = await db.adminUser.findUniqueOrThrow({ where: { identifier: "administrateur" } });
+    const adminCountBefore = await db.adminUser.count();
     const roomCountBefore = await db.classroom.count();
     execFileSync(process.execPath, ["node_modules/tsx/dist/cli.mjs", "prisma/seed.ts"], {
       stdio: "inherit", env: { ...process.env, SEED_ADMIN_PASSWORD: "Different-test-password-2026!" },
     });
     const after = await db.adminUser.findUniqueOrThrow({ where: { identifier: "administrateur" } });
     expect(after.passwordHash).toBe(before.passwordHash);
-    expect(await db.adminUser.count()).toBe(1);
+    expect(await db.adminUser.count()).toBe(adminCountBefore);
     expect(await db.classroom.count()).toBe(roomCountBefore);
   });
   it("ne conserve aucune table ou liaison des modules supprimés", async () => {

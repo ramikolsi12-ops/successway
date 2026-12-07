@@ -231,6 +231,52 @@ La fonctionnalité **Saisir un ancien solde** nécessite la migration additive `
 
 La saisie s’effectue ensuite dans **Professeurs → fiche → Paiements → Saisir un ancien solde**, selon le [guide administrateur](docs/GUIDE_ADMIN.md). Aucun montant d’exemple n’est inséré automatiquement en production.
 
+## Ajouter un compte secrétaire avec tous les droits
+
+Un compte supplémentaire utilise déjà le même mécanisme de connexion et les mêmes autorisations que le premier administrateur. Aucune migration ni changement de rôle n’est nécessaire. L’outil ci-dessous ajoute uniquement le compte et un audit de création ; il n’exécute aucun seed et ne modifie aucun compte, paiement, réservation, salle ou paramètre existant. Il refuse un identifiant déjà utilisé, même par un compte désactivé, sans en remplacer le mot de passe.
+
+Après publication de ces fichiers dans Git, exécuter sur le VPS déjà installé en mode HTTP :
+
+```bash
+(
+  set -euo pipefail
+  cd /opt/successway
+  git pull --ff-only
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml build migrate
+  docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml --profile tools run --rm --no-deps admin \
+    node node_modules/tsx/dist/cli.mjs scripts/docker/create-admin.ts \
+    --identifier secretaire --display-name "Secrétaire"
+)
+```
+
+Le mot de passe est demandé deux fois avec saisie masquée : choisir entre 12 et 256 caractères. Ne pas l’ajouter à la commande, à un fichier Git, à une variable exportée ou à `.env.production`. L’identifiant `secretaire` peut être remplacé par un identifiant personnel. Le nom affiché peut aussi être personnalisé. Le compte conserve le libellé de droits « Administrateur » puisque ses autorisations sont identiques. Pour une installation HTTPS, retirer uniquement `-f docker-compose.http.yml` des commandes.
+
+Cette opération reconstruit seulement l’image d’outillage partagée par `migrate` et `admin`. La commande `build migrate` construit l’image sans exécuter les migrations ; `run --no-deps` démarre l’outil ponctuel, sans redémarrer l’application ou la base. Conserver les mêmes secrets et volumes. L’outil d’initialisation du premier administrateur reste séparé : il ne peut pas ajouter ce compte lorsqu’un administrateur existe déjà.
+
+Si le terminal Docker n’est pas interactif, utiliser cette variante après construction de l’image. Le mot de passe reste dans une variable Bash non exportée et passe exclusivement sur stdin :
+
+```bash
+(
+  set +x
+  set -euo pipefail
+  cd /opt/successway
+  IFS= read -r -s -p 'Mot de passe du compte secretaire : ' secretary_password
+  printf '\n'
+  IFS= read -r -s -p 'Confirmez le mot de passe : ' secretary_confirmation
+  printf '\n'
+  if [[ "$secretary_password" != "$secretary_confirmation" ]]; then
+    printf 'Les deux mots de passe ne correspondent pas. Aucun compte créé.\n' >&2
+    exit 1
+  fi
+  printf '%s\n' "$secretary_password" | docker compose --env-file .env.production -f docker-compose.prod.yml -f docker-compose.http.yml --profile tools run --rm --no-deps -T admin \
+    node node_modules/tsx/dist/cli.mjs scripts/docker/create-admin.ts \
+    --identifier secretaire --display-name "Secrétaire" --stdin
+  unset secretary_password secretary_confirmation
+)
+```
+
+La secrétaire se connecte ensuite sur la même application avec son propre identifiant. Les actions et encaissements enregistrés lui sont attribués. Un changement de mot de passe ou une déconnexion ne révoque que les sessions du compte concerné. Pour tester les deux comptes simultanément, utiliser deux profils ou deux navigateurs distincts.
+
 ## Premier administrateur — configuration HTTPS
 
 L’outil `node scripts/docker/init-admin.mjs` vérifie d’abord si un administrateur existe déjà. Si c’est le cas, il termine sans demander de mot de passe et sans réinitialiser le compte ou les paramètres existants. Sur une base neuve, il utilise l’initialisation existante pour créer l’administrateur et les salles de référence, avec un mot de passe de 12 à 256 caractères.
