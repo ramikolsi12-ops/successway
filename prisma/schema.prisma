@@ -44,6 +44,11 @@ model AdminUser {
   updatedAt      DateTime   @updatedAt @db.Timestamptz(3)
   auditLogs      AuditLog[]
   payments       ProfessorPayment[]
+  buvetteOperations BuvetteOperation[] @relation("BuvetteRecorder")
+  buvetteVoids BuvetteOperation[] @relation("BuvetteVoider")
+  buvetteCommands BuvetteCommand[]
+  buvetteCorrections BuvetteCorrection[]
+  buvetteCash BuvetteCashMovement[]
 }
 
 model LoginAttempt {
@@ -265,4 +270,184 @@ model AppSetting {
   value     Json
   createdAt DateTime @default(now()) @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}
+
+enum BuvetteProductKind {
+  RETAIL
+  CONSUMABLE
+}
+
+enum BuvetteOperationKind {
+  INITIAL_STOCK
+  PURCHASE
+  SALE
+  COPY
+  CONSUMPTION
+  LOSS
+  OPENING_CASH
+  CASH_IN
+  CASH_OUT
+  EXPENSE
+}
+
+enum BuvetteCopyKind {
+  BLACK_WHITE
+  COLOR
+}
+
+model BuvetteCategory {
+  id String @id @default(uuid()) @db.Uuid
+  name String @db.VarChar(100)
+  nameKey String @unique @db.VarChar(150)
+  products BuvetteProduct[]
+}
+
+model BuvetteProduct {
+  id String @id @default(uuid()) @db.Uuid
+  name String @db.VarChar(150)
+  nameKey String @unique @db.VarChar(200)
+  categoryId String @db.Uuid
+  kind BuvetteProductKind
+  description String?
+  unit String @default("pièce") @db.VarChar(40)
+  salePrice Decimal? @db.Decimal(14,3)
+  lowStockThreshold Decimal @default(0) @db.Decimal(14,3)
+  active Boolean @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  category BuvetteCategory @relation(fields:[categoryId],references:[id],onDelete:Restrict)
+  lines BuvetteOperationLine[]
+  lots BuvetteStockLot[]
+  @@index([kind,active])
+}
+
+model BuvetteCopyRate {
+  kind BuvetteCopyKind @id
+  price Decimal @db.Decimal(14,3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}
+
+model BuvetteCommand {
+  id String @id @db.Uuid
+  requestHash String @db.VarChar(64)
+  action String @db.VarChar(60)
+  result Json
+  adminId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  admin AdminUser @relation(fields:[adminId],references:[id],onDelete:Restrict)
+}
+
+model BuvetteOperation {
+  id String @id @default(uuid()) @db.Uuid
+  kind BuvetteOperationKind
+  occurredAt DateTime @db.Timestamptz(3)
+  supplier String? @db.VarChar(200)
+  reason String?
+  notes String?
+  amount Decimal @db.Decimal(14,3)
+  cashAmount Decimal @db.Decimal(14,3)
+  recordedById String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  voidedAt DateTime? @db.Timestamptz(3)
+  voidReason String?
+  voidedById String? @db.Uuid
+  version Int @default(0)
+  recordedBy AdminUser @relation("BuvetteRecorder",fields:[recordedById],references:[id],onDelete:Restrict)
+  voidedBy AdminUser? @relation("BuvetteVoider",fields:[voidedById],references:[id],onDelete:Restrict)
+  lines BuvetteOperationLine[]
+  revisions BuvetteOperationRevision[]
+  correction BuvetteCorrection? @relation("BuvetteOriginal")
+  replaces BuvetteCorrection? @relation("BuvetteReplacement")
+  cash BuvetteCashMovement?
+  @@index([occurredAt,id])
+  @@index([kind,occurredAt])
+  @@index([recordedById,occurredAt])
+}
+
+model BuvetteOperationLine {
+  id String @id @default(uuid()) @db.Uuid
+  operationId String @db.Uuid
+  productId String? @db.Uuid
+  productName String @db.VarChar(150)
+  productKind BuvetteProductKind?
+  copyKind BuvetteCopyKind?
+  quantity Decimal @db.Decimal(14,3)
+  unitPrice Decimal @db.Decimal(23,9)
+  amount Decimal @db.Decimal(14,3)
+  newSalePrice Decimal? @db.Decimal(14,3)
+  operation BuvetteOperation @relation(fields:[operationId],references:[id],onDelete:Restrict)
+  product BuvetteProduct? @relation(fields:[productId],references:[id],onDelete:Restrict)
+  lot BuvetteStockLot?
+  movements BuvetteStockMovement[]
+  @@index([operationId])
+  @@index([productId])
+}
+
+model BuvetteStockLot {
+  id String @id @db.Uuid
+  lineId String @unique @db.Uuid
+  productId String @db.Uuid
+  acquiredAt DateTime @db.Timestamptz(3)
+  initialQuantity Decimal @db.Decimal(14,3)
+  initialCost Decimal @db.Decimal(14,3)
+  remainingQuantity Decimal @db.Decimal(14,3)
+  remainingCost Decimal @db.Decimal(14,3)
+  line BuvetteOperationLine @relation(fields:[lineId],references:[id],onDelete:Restrict)
+  product BuvetteProduct @relation(fields:[productId],references:[id],onDelete:Restrict)
+  movements BuvetteStockMovement[]
+  @@index([productId,acquiredAt,id])
+}
+
+model BuvetteOperationRevision {
+  id String @id @default(uuid()) @db.Uuid
+  operationId String @db.Uuid
+  version Int
+  payload Json
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  operation BuvetteOperation @relation(fields:[operationId],references:[id],onDelete:Restrict)
+  movements BuvetteStockMovement[]
+  @@unique([operationId,version])
+}
+
+model BuvetteStockMovement {
+  id String @id @default(uuid()) @db.Uuid
+  revisionId String @db.Uuid
+  lineId String @db.Uuid
+  lotId String @db.Uuid
+  quantity Decimal @db.Decimal(14,3)
+  cost Decimal @db.Decimal(14,3)
+  revision BuvetteOperationRevision @relation(fields:[revisionId],references:[id],onDelete:Restrict)
+  line BuvetteOperationLine @relation(fields:[lineId],references:[id],onDelete:Restrict)
+  lot BuvetteStockLot @relation(fields:[lotId],references:[id],onDelete:Restrict)
+  @@index([revisionId])
+  @@index([lotId])
+}
+
+model BuvetteCorrection {
+  id String @id @default(uuid()) @db.Uuid
+  originalId String @unique @db.Uuid
+  replacementId String? @unique @db.Uuid
+  reason String
+  adminId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  original BuvetteOperation @relation("BuvetteOriginal",fields:[originalId],references:[id],onDelete:Restrict)
+  replacement BuvetteOperation? @relation("BuvetteReplacement",fields:[replacementId],references:[id],onDelete:Restrict)
+  admin AdminUser @relation(fields:[adminId],references:[id],onDelete:Restrict)
+  cash BuvetteCashMovement?
+}
+
+model BuvetteCashMovement {
+  id String @id @default(uuid()) @db.Uuid
+  sequence Int @unique @default(autoincrement())
+  operationId String? @unique @db.Uuid
+  correctionId String? @unique @db.Uuid
+  occurredAt DateTime @db.Timestamptz(3)
+  amount Decimal @db.Decimal(14,3)
+  description String
+  adminId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  operation BuvetteOperation? @relation(fields:[operationId],references:[id],onDelete:Restrict)
+  correction BuvetteCorrection? @relation(fields:[correctionId],references:[id],onDelete:Restrict)
+  admin AdminUser @relation(fields:[adminId],references:[id],onDelete:Restrict)
+  @@index([occurredAt,sequence])
 }

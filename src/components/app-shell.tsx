@@ -7,12 +7,13 @@ import { useState } from "react";
 import { Avatar, Button, Drawer, Menu, Modal, Tag } from "antd";
 import {
   AppstoreOutlined, CalendarOutlined,
-  CreditCardOutlined, HomeOutlined, LogoutOutlined,
+  CreditCardOutlined, HomeOutlined, LogoutOutlined, CoffeeOutlined,
   MenuFoldOutlined, MenuUnfoldOutlined, MenuOutlined, SettingOutlined, UserOutlined,
 } from "@ant-design/icons";
 import { navigation } from "@/lib/navigation";
 import { CentreLogo } from "@/components/centre-logo";
 import type { CentreBranding } from "@/types/settings";
+import { buvetteSections } from "@/features/buvette/shared";
 
 const icons = {
   "tableau-de-bord": AppstoreOutlined,
@@ -20,6 +21,7 @@ const icons = {
   salles: HomeOutlined,
   professeurs: UserOutlined,
   paiements: CreditCardOutlined,
+  buvette: CoffeeOutlined,
   parametres: SettingOutlined,
 };
 
@@ -36,8 +38,9 @@ export function AppShell({ children, displayName, branding }: { children: React.
       <span className="brand-name">{branding.name}<span className="brand-subtitle">ADMINISTRATION</span></span>
     </Link>
     <div className="nav-caption">ESPACE ADMINISTRATEUR</div>
-    <Menu theme="dark" mode="inline" inlineCollapsed={compact} selectedKeys={[current?.key ?? ""]} items={navigation.map(item => {
+    <Menu theme="dark" mode="inline" inlineCollapsed={compact} defaultOpenKeys={path.startsWith("/buvette") ? ["buvette"] : []} selectedKeys={[current?.key === "buvette" ? `buvette-${path.split("/")[2] ?? "dashboard"}` : current?.key ?? ""]} items={navigation.map(item => {
       const Icon = icons[item.key];
+      if (item.key === "buvette") return { key: item.key, icon: <Icon />, label: item.label, children: buvetteSections.map(section => ({ key: `buvette-${section.key || "dashboard"}`, label: <Link href={`/buvette${section.key ? `/${section.key}` : ""}`} onClick={() => setOpen(false)}>{section.label}</Link> })) };
       return { key: item.key, icon: <Icon />, label: <Link href={`/${item.key}`} onClick={() => setOpen(false)}>{item.label}</Link> };
     })} />
     <div className="sidebar-footer"><Button className="sidebar-logout" type="text" icon={<LogoutOutlined />} loading={loggingOut} onClick={logout} title="Se déconnecter" aria-label="Se déconnecter">{!compact && "Se déconnecter"}</Button>{!compact && <span>Français · TND · Africa/Tunis</span>}</div>

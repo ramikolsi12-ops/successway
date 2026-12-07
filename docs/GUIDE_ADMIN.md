@@ -2,7 +2,9 @@
 
 L’application est réservée aux administrateurs. Les professeurs paient le centre pour leurs séances terminées. Les dates et horaires suivent Africa/Tunis ; les montants sont en dinars tunisiens, avec trois décimales. La durée d’une séance ne multiplie pas son prix.
 
-Le menu contient **Tableau de bord**, **Emploi du temps**, **Salles**, **Professeurs**, **Paiements** et **Paramètres**. Les séances se gèrent dans l’emploi du temps. Le tableau de bord présente le mois courant à Tunis par défaut. Utilisez **Mois sélectionné** ou les boutons précédent/suivant pour consulter un autre mois ; **Mois actuel** revient à la période courante. Les cartes, séances et soldes affichés suivent ce choix, sans graphique et sans modification automatique des statuts.
+Le menu contient **Tableau de bord**, **Emploi du temps**, **Salles**, **Professeurs**, **Paiements**, **Buvette** et **Paramètres**. Les séances se gèrent dans l’emploi du temps. Le tableau de bord du centre présente le mois courant à Tunis par défaut. Utilisez **Mois sélectionné** ou les boutons précédent/suivant pour consulter un autre mois ; **Mois actuel** revient à la période courante. Les cartes, séances et soldes affichés suivent ce choix, sans graphique et sans modification automatique des statuts.
+
+Le module **Buvette** gère séparément les produits, achats, ventes, photocopies, consommations, pertes et mouvements de caisse. Il est accessible avec les mêmes droits à tous les comptes actifs, dont la secrétaire. Commencez par les catégories et produits, le stock déjà présent, le solde initial de caisse et les tarifs des photocopies. Les procédures et règles de calcul sont dans [BUVETTE.md](BUVETTE.md).
 
 Les encaissements du mois suivent la date des paiements. Le reste à encaisser concerne les séances de ce mois et tient compte de leurs règlements reçus à ce jour. Lors d’un paiement, l’application règle toujours les plus anciennes séances du professeur, tous mois confondus ; l’aperçu précise cette répartition avant confirmation.
 

@@ -4,5 +4,6 @@ export const navigation = [
   { key: "salles", label: "Salles" },
   { key: "professeurs", label: "Professeurs" },
   { key: "paiements", label: "Paiements" },
+  { key: "buvette", label: "Buvette" },
   { key: "parametres", label: "Paramètres" },
 ] as const;

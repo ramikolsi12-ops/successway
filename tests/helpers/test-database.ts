@@ -21,7 +21,7 @@ export async function prepareTestDatabase() {
   const db = testDatabase();
   try {
     // Only the guarded, explicitly named disposable test database may be truncated.
-    await db.$executeRawUnsafe('TRUNCATE TABLE "PaymentAllocation", "ProfessorPayment", "SessionCharge", "TeachingSession", "RecurrenceSchedule", "RecurrenceSeries", "ProfessorRateAgreement", "Teacher", "Classroom", "AuditLog", "LoginAttempt", "AdminUser", "AppSetting" CASCADE');
+    await db.$executeRawUnsafe('TRUNCATE TABLE "BuvetteStockMovement", "BuvetteOperationRevision", "BuvetteCashMovement", "BuvetteCorrection", "BuvetteStockLot", "BuvetteOperationLine", "BuvetteOperation", "BuvetteCommand", "BuvetteProduct", "BuvetteCategory", "BuvetteCopyRate", "PaymentAllocation", "ProfessorPayment", "SessionCharge", "TeachingSession", "RecurrenceSchedule", "RecurrenceSeries", "ProfessorRateAgreement", "Teacher", "Classroom", "AuditLog", "LoginAttempt", "AdminUser", "AppSetting" CASCADE');
     const password = process.env.TEST_ADMIN_PASSWORD;
     if (!password || password.length < 12) throw new Error("TEST_ADMIN_PASSWORD est requis dans .env.test (minimum 12 caractères).");
     execFileSync(process.execPath, ["node_modules/tsx/dist/cli.mjs", "prisma/seed.ts"], {

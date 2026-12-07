@@ -34,7 +34,7 @@ npm.cmd run db:generate
 npm.cmd run db:migrate
 ```
 
-Cette version ajoute la migration `20261128000900_opening_balances` pour les anciens soldes impayés. Appliquer les dix migrations avant de démarrer cette version ; les neuf migrations précédentes sont conservées. La commande peut être relancée. Pour une première installation :
+Cette version inclut `20261128000900_opening_balances` pour les anciens soldes impayés et la migration additive `20261207001000_buvette` pour le nouveau registre de buvette. Appliquer les onze migrations avant de démarrer cette version ; les migrations antérieures sont conservées. La commande peut être relancée. Pour une première installation :
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Initialize-Local.ps1
@@ -52,7 +52,7 @@ Relancer ensuite Start-Local.ps1. Conserver le volume Docker du centre.
 
 ## Fonctions disponibles
 
-La navigation contient six entrées : Tableau de bord, Emploi du temps, Salles, Professeurs, Paiements et Paramètres. Les actions sur les séances se font dans l’agenda ; les onglets de consultation des salles et professeurs restent disponibles. Les modules Étudiants, Groupes, Matières et Rapports sont supprimés. Aucune page autonome Séances ni export de rapport n’est proposé.
+La navigation contient Tableau de bord, Emploi du temps, Salles, Professeurs, Paiements, **Buvette** et Paramètres. La buvette possède ses sections Stock, Achats, Ventes, Photocopies, Pertes et Caisse, indépendantes des paiements des professeurs. Voir [le guide de la buvette](docs/BUVETTE.md). Les actions sur les séances se font dans l’agenda ; les onglets de consultation des salles et professeurs restent disponibles. Les modules Étudiants, Groupes, Matières et Rapports sont supprimés. Aucune page autonome Séances ni export de rapport n’est proposé.
 
 - Salles : ajout, modification, détails, recherche, filtres, activation et désactivation confirmée. Les réservations futures bloquent la désactivation.
 - Professeurs : fiches, recherche, filtres, activation, tarifs datés, séances, paiements et statistiques. L’historique est conservé.

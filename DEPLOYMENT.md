@@ -225,6 +225,56 @@ La construction produit l’image d’application et l’image d’outillage. La
 
 Si la construction ou les migrations échouent, arrêter cette procédure et examiner les journaux. Ne pas démarrer manuellement l’application en contournant ses dépendances. Ne pas remplacer ces commandes par le Compose local `compose.yaml`, qui a un autre projet et une autre publication PostgreSQL.
 
+## Module Buvette — mise à jour non destructive
+
+La migration additive `20261207001000_buvette` est la onzième migration. Elle crée uniquement les tables, types, index et protections propres à la buvette, des liens vers les utilisateurs existants et un audit d’installation. Aucun professeur, salle, séance, paiement, compte ou paramètre existant n’est réécrit. Aucune variable ni secret supplémentaire n’est nécessaire.
+
+Avant la production, valider les parcours de saisie décrits dans [BUVETTE.md](docs/BUVETTE.md) et disposer d’une sauvegarde dont la restauration a été vérifiée sur une base isolée. Les tests locaux ne constituent pas un déploiement ni une validation visuelle par le responsable du centre. Publier ensuite la version validée dans Git. Ne pas démarrer cette version contre une base dont la migration n’a pas réussi.
+
+Pour le VPS existant en mode HTTP, cette procédure conserve les mêmes secrets et le même volume. Elle construit les deux images avant la maintenance, arrête l’application, sauvegarde la base puis applique la migration. Le sous-shell s’arrête à la première erreur. **Le contrôle `pg_restore --list` vérifie la lisibilité de l’archive ; il ne remplace pas un essai de restauration isolé.**
+
+```bash
+(
+  set +x
+  set -euo pipefail
+  cd /opt/successway
+  dc() {
+    docker compose --env-file .env.production \
+      -f docker-compose.prod.yml -f docker-compose.http.yml "$@"
+  }
+  previous_commit="$(git rev-parse HEAD)"
+  previous_image="$(dc images -q app)"
+  test -n "$previous_image"
+  previous_tag="successway-app:avant-buvette-$(date -u +%Y%m%dT%H%M%SZ)"
+  docker image tag "$previous_image" "$previous_tag"
+  printf 'Version précédente : %s\nImage conservée : %s\n' "$previous_commit" "$previous_tag"
+
+  git pull --ff-only
+  dc config --quiet
+  dc build app migrate
+  dc up -d --wait db
+
+  umask 077
+  mkdir -p "$HOME/successway-backups"
+  buvette_backup="$HOME/successway-backups/avant-buvette-$(date -u +%Y%m%dT%H%M%SZ).dump"
+  dc stop app
+  dc exec -T db sh -c 'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$buvette_backup.partial"
+  test -s "$buvette_backup.partial"
+  dc exec -T db pg_restore --list < "$buvette_backup.partial" > /dev/null
+  mv -- "$buvette_backup.partial" "$buvette_backup"
+  printf 'Sauvegarde : %s\n' "$buvette_backup"
+
+  dc up --no-deps --force-recreate --exit-code-from migrate migrate
+  dc up -d --wait app
+  curl --fail --silent --show-error http://127.0.0.1:3000/api/health
+  dc ps -a
+)
+```
+
+Pour une installation HTTPS, retirer uniquement `-f docker-compose.http.yml` de la fonction `dc`. Ne pas remplacer `.env.production`, ne pas changer le nom du projet et ne pas supprimer son volume. Aucune commande `migrate reset`, aucun `down --volumes` ni nettoyage de données n’est requis ou autorisé par cette procédure. Si elle échoue après l’arrêt de l’application, examiner l’erreur et les journaux avant de reprendre ; ne pas contourner une migration échouée.
+
+Après mise à jour, vérifier la connexion avec les deux comptes, les pages et soldes existants du centre puis le nouveau menu **Buvette**. Le module démarre sans produits, tarifs de photocopies ni fonds de caisse inventés. Saisir les données réelles de départ selon le guide. Télécharger une copie privée de la sauvegarde hors du VPS. Les protections de conservation de l’historique s’appliquent aussi à la buvette ; les anciennes commandes ponctuelles de vidage des modules du centre ne constituent pas une procédure de remise à zéro de cette version.
+
 ## Reprise d’un ancien impayé
 
 La fonctionnalité **Saisir un ancien solde** nécessite la migration additive `20261128000900_opening_balances`. Pour un VPS déjà installé, suivre la procédure de mise à jour de ce guide : construire les deux images, arrêter l’application, appliquer les migrations puis redémarrer après réussite. Conserver les secrets et le volume existants. Après l’enregistrement d’une reprise, une ancienne version qui ignore ces dettes n’est plus un retour arrière compatible.
