@@ -49,6 +49,10 @@ model AdminUser {
   buvetteCommands BuvetteCommand[]
   buvetteCorrections BuvetteCorrection[]
   buvetteCash BuvetteCashMovement[]
+  privateFinanceGrant PrivateFinanceGrant?
+  financeEntries FinanceEntry[]
+  financeCommands FinanceCommand[]
+  financeAudits FinanceAudit[]
 }
 
 model LoginAttempt {
@@ -450,4 +454,124 @@ model BuvetteCashMovement {
   correction BuvetteCorrection? @relation(fields:[correctionId],references:[id],onDelete:Restrict)
   admin AdminUser @relation(fields:[adminId],references:[id],onDelete:Restrict)
   @@index([occurredAt,sequence])
+}
+
+// Private finance is an explicit capability; existing accounts retain all their rights.
+model PrivateFinanceGrant {
+  adminId   String    @id @db.Uuid
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @db.Timestamptz(3)
+  admin     AdminUser @relation(fields: [adminId], references: [id], onDelete: Restrict)
+}
+
+enum FinanceActivity {
+  CENTRE
+  HOUSING
+  AGRICULTURE
+}
+
+enum FinanceEntryKind {
+  INCOME
+  EXPENSE
+  SALARY_PAYMENT
+  CONTRIBUTION
+  DEBT
+}
+
+model FinanceContributor {
+  id        String         @id @default(uuid()) @db.Uuid
+  name      String         @db.VarChar(150)
+  notes     String?        @db.VarChar(2000)
+  active    Boolean        @default(true)
+  createdAt DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime       @updatedAt @db.Timestamptz(3)
+  entries   FinanceEntry[]
+
+  @@index([active, name])
+}
+
+// Originals are immutable. Corrections void the original and insert a replacement.
+model FinanceEntry {
+  id             String              @id @default(uuid()) @db.Uuid
+  kind           FinanceEntryKind
+  activity       FinanceActivity?
+  amount         Decimal             @db.Decimal(14, 3)
+  effectiveDate  DateTime            @db.Date
+  reason         String              @db.VarChar(300)
+  notes          String?             @db.VarChar(2000)
+  personName     String?             @db.VarChar(150)
+  concernedMonth DateTime?           @db.Date
+  salaryMonth    DateTime?           @db.Date
+  contributorId  String?             @db.Uuid
+  acknowledged   Boolean             @default(false)
+  recordedById   String              @db.Uuid
+  replacesId     String?             @unique @db.Uuid
+  voidedAt       DateTime?           @db.Timestamptz(3)
+  voidReason     String?             @db.VarChar(1000)
+  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+  recordedBy     AdminUser           @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+  contributor    FinanceContributor? @relation(fields: [contributorId], references: [id], onDelete: Restrict)
+  replaces       FinanceEntry?       @relation("FinanceReplacements", fields: [replacesId], references: [id], onDelete: Restrict)
+  replacement    FinanceEntry?       @relation("FinanceReplacements")
+
+  @@index([effectiveDate, kind, voidedAt])
+  @@index([activity, effectiveDate])
+  @@index([contributorId, effectiveDate])
+  @@index([salaryMonth, voidedAt])
+}
+
+model FinanceSalaryRule {
+  id             String   @id @default(uuid()) @db.Uuid
+  effectiveMonth DateTime @unique @db.Date
+  amount         Decimal  @db.Decimal(14, 3)
+  notes          String?  @db.VarChar(2000)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+}
+
+model FinanceSalaryOverride {
+  id        String   @id @default(uuid()) @db.Uuid
+  month     DateTime @unique @db.Date
+  // null restores the effective default; the audit and the row are preserved.
+  amount    Decimal? @db.Decimal(14, 3)
+  notes     String?  @db.VarChar(2000)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+}
+
+// Append-only configuration versions. Highest sequence is the current version.
+model FinanceDebtConfiguration {
+  id                String   @id @default(uuid()) @db.Uuid
+  sequence          Int      @unique @default(autoincrement())
+  initialAmount     Decimal  @db.Decimal(14, 3)
+  trackingStartDate DateTime @db.Date
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+}
+
+model FinanceCommand {
+  id          String    @id @db.Uuid
+  action      String    @db.VarChar(80)
+  requestHash String    @db.VarChar(64)
+  adminId     String    @db.Uuid
+  result      Json
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  admin       AdminUser @relation(fields: [adminId], references: [id], onDelete: Restrict)
+}
+
+// Deliberately separate from the operational AuditLog: never exposed to the secretary.
+model FinanceAudit {
+  id         String     @id @default(uuid()) @db.Uuid
+  adminId    String?    @db.Uuid
+  commandId  String?    @db.Uuid
+  action     String     @db.VarChar(80)
+  entityType String     @db.VarChar(80)
+  entityId   String     @db.VarChar(200)
+  reason     String     @db.VarChar(1000)
+  before     Json?
+  after      Json?
+  createdAt  DateTime   @default(now()) @db.Timestamptz(3)
+  admin      AdminUser? @relation(fields: [adminId], references: [id], onDelete: Restrict)
+
+  @@index([entityType, entityId, createdAt])
 }

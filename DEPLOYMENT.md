@@ -275,6 +275,176 @@ Pour une installation HTTPS, retirer uniquement `-f docker-compose.http.yml` de 
 
 Après mise à jour, vérifier la connexion avec les deux comptes, les pages et soldes existants du centre puis le nouveau menu **Buvette**. Le module démarre sans produits, tarifs de photocopies ni fonds de caisse inventés. Saisir les données réelles de départ selon le guide. Télécharger une copie privée de la sauvegarde hors du VPS. Les protections de conservation de l’historique s’appliquent aussi à la buvette ; les anciennes commandes ponctuelles de vidage des modules du centre ne constituent pas une procédure de remise à zéro de cette version.
 
+## Gestion financière privée — migration et déploiement manuel
+
+Le guide fonctionnel est [GESTION-FINANCIERE.md](docs/GESTION-FINANCIERE.md). Cette phase ajoute uniquement la migration `20261216001000_private_finance`, sans modifier les onze migrations antérieures. Les comptes et mots de passe existants sont conservés ; aucune autorisation privée n’est attribuée automatiquement. Aucune variable d’environnement supplémentaire n’est nécessaire.
+
+**Ne pas exécuter cette procédure avant validation de la version et autorisation du déploiement.** Les commandes ci-dessous sont destinées à l’opérateur sur le VPS ; elles n’ont pas été exécutées sur la production pendant le développement. Le test local porte sur une archive de données fictives. Il faut encore restaurer et comparer une sauvegarde de la production réelle avant sa migration. Ne jamais utiliser cette copie pour des tests qui enverraient des messages ou connecteraient des services externes.
+
+Les exemples conservent le mode HTTP actuel, `/opt/successway`, les services `app`, `db`, `migrate`, `admin` et le volume du projet existant. Pour le mode HTTPS déjà installé, retirer seulement `-f docker-compose.http.yml` de `dc` et du retour arrière. Ne pas changer `.env.production`, le nom du projet ou les volumes. Vérifier l’espace disponible pour l’archive et une copie PostgreSQL complète. Arrêter également tout autre outil qui écrit manuellement dans cette base pendant la fenêtre de maintenance.
+
+### 1. Préparer les images et geler les écritures
+
+Dans une session Bash sur le VPS, garder les variables de cette session pour les étapes suivantes. Vérifier visuellement que `dc ps -a` désigne bien les conteneurs de l’installation actuelle avant de continuer.
+
+```bash
+cd /opt/successway
+set +x
+set -euo pipefail
+umask 077
+dc() {
+  docker compose --env-file .env.production \
+    -f docker-compose.prod.yml -f docker-compose.http.yml "$@"
+}
+dc config --quiet
+dc ps -a
+test -z "$(git status --porcelain)"
+previous_commit="$(git rev-parse HEAD)"
+previous_image="$(dc images -q app)"
+test -n "$previous_image"
+previous_tag="successway-app:avant-finance-$(date -u +%Y%m%dT%H%M%SZ)"
+docker image tag "$previous_image" "$previous_tag"
+printf 'Commit précédent : %s\nImage conservée : %s\n' "$previous_commit" "$previous_tag"
+dc run --rm --no-deps -T migrate node node_modules/prisma/build/index.js migrate status
+
+git pull --ff-only
+dc config --quiet
+git diff "$previous_commit" -- prisma/migrations
+# Relire le SQL additif. Toute divergence ou migration inattendue impose un diagnostic.
+dc build app migrate
+tools_image="$(dc config --images migrate | awk '/^successway-tools:/ { print }' | sort -u)"
+test -n "$tools_image"
+dc up -d --wait db
+
+finance_work="$HOME/successway-backups/finance-$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$finance_work"
+production_db="$(dc exec -T db sh -c 'printf %s "$POSTGRES_DB"')"
+test -n "$production_db"
+dc stop app
+dc run --rm --no-deps -T migrate node scripts/docker/finance-integrity.mjs \
+  --expected-database "$production_db" > "$finance_work/production-before.json"
+dc exec -T db sh -c 'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' \
+  > "$finance_work/database.dump.partial"
+test -s "$finance_work/database.dump.partial"
+dc exec -T db pg_restore --list < "$finance_work/database.dump.partial" > /dev/null
+mv -- "$finance_work/database.dump.partial" "$finance_work/database.dump"
+sha256sum "$finance_work/database.dump" > "$finance_work/database.dump.sha256"
+printf 'Archive privée à copier hors du VPS : %s/database.dump\n' "$finance_work"
+
+# Ce fichier permet de revenir à l’application précédente sans retirer les nouvelles tables.
+cat > "$finance_work/rollback.yml" <<EOF
+services:
+  app:
+    image: $previous_tag
+EOF
+```
+
+L’application reste arrêtée jusqu’à la fin des comparaisons, afin que le bilan avant sauvegarde reste comparable. `pg_restore --list` prouve uniquement que l’archive est lisible ; la restauration réelle ci-dessous reste obligatoire. Les logos sont dans `AppSetting` et sont inclus dans l’archive ; cette application n’a pas de répertoire métier persistant supplémentaire à copier.
+
+Depuis **PowerShell sur le PC**, remplacer `finance-HORODATAGE` par le dossier affiché, et conserver une copie privée indépendante du VPS :
+
+```powershell
+scp deploy@77.216.137.139:/home/deploy/successway-backups/finance-HORODATAGE/database.dump "$env:USERPROFILE\Downloads\successway-avant-finance.dump"
+Get-FileHash -Algorithm SHA256 "$env:USERPROFILE\Downloads\successway-avant-finance.dump"
+```
+
+Sur le VPS, `cat "$finance_work/database.dump.sha256"` permet de comparer l’empreinte. Ne pas placer l’archive, les rapports ou les fichiers d’environnement dans Git. Conserver la sauvegarde et sa copie indépendante pendant tout le déploiement et après sa validation.
+
+### 2. Restaurer et migrer une copie isolée
+
+Toujours dans la même session Bash du VPS : cette copie utilise un **nouveau projet, un nouveau volume et une nouvelle base**, sans publier PostgreSQL et sans lancer l’application. Aucun `pg_restore` de cette procédure ne vise le service `dc db` de production.
+
+```bash
+rehearsal_project="successway-finance-check-$(date -u +%Y%m%d%H%M%S)"
+if docker volume inspect "${rehearsal_project}_postgres_data" >/dev/null 2>&1; then
+  printf 'Un volume de répétition existe déjà : arrêter et choisir un projet distinct.\n' >&2
+  exit 1
+fi
+restore_password="$(openssl rand -hex 32)"
+restore_auth_secret="$(openssl rand -hex 32)"
+{
+  printf 'POSTGRES_USER=finance_restore\nPOSTGRES_DB=successway_finance_restore\n'
+  printf 'POSTGRES_PASSWORD=%s\n' "$restore_password"
+  printf 'DATABASE_URL=postgresql://finance_restore:%s@db:5432/successway_finance_restore?schema=public\n' "$restore_password"
+  printf 'NEXTAUTH_URL=http://localhost:3119\nNEXTAUTH_SECRET=%s\n' "$restore_auth_secret"
+  printf 'ALLOW_INSECURE_HTTP=true\nAPP_IMAGE_TAG=%s\n' "${tools_image#successway-tools:}"
+} > "$finance_work/restore.env"
+unset restore_password restore_auth_secret
+tc() {
+  docker compose -p "$rehearsal_project" --env-file "$finance_work/restore.env" \
+    -f docker-compose.prod.yml "$@"
+}
+tc config --quiet
+tc up -d --wait db
+test "$(tc ps -q db)" != "$(dc ps -q db)"
+test "$(tc exec -T db sh -c 'printf %s "$POSTGRES_DB"')" = successway_finance_restore
+tc exec -T db sh -c \
+  'test "$POSTGRES_DB" = successway_finance_restore && exec pg_restore --exit-on-error --no-owner --no-privileges -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < "$finance_work/database.dump"
+tc run --rm --no-deps -T migrate node scripts/docker/finance-integrity.mjs \
+  --expected-database successway_finance_restore > "$finance_work/restored-before.json"
+
+compare_finance() {
+  docker run --rm --network none --read-only --user "$(id -u):$(id -g)" \
+    --mount "type=bind,src=$finance_work,dst=/checks,readonly" \
+    "$tools_image" node scripts/docker/compare-finance-integrity.mjs "/checks/$1" "/checks/$2"
+}
+compare_finance production-before.json restored-before.json
+tc run --rm --no-deps -T migrate node node_modules/prisma/build/index.js migrate deploy
+tc run --rm --no-deps -T migrate node node_modules/prisma/build/index.js migrate status
+tc run --rm --no-deps -T migrate node scripts/docker/finance-integrity.mjs \
+  --expected-database successway_finance_restore > "$finance_work/restored-after.json"
+compare_finance restored-before.json restored-after.json
+tc stop db
+```
+
+Le comparateur vérifie les nombres de lignes, toutes les valeurs et relations par empreintes de 24 tables existantes, sept agrégats (charges, encaissements, affectations, caisse buvette, quantité/coût de stock et bénéfice buvette), et les anciennes migrations/checksums. Il ne compare pas la nouvelle ligne de suivi de migration comme une donnée métier. Les rapports détaillés restent privés et ne contiennent pas de mots de passe ou de lignes personnelles, seulement des empreintes, compteurs et agrégats financiers.
+
+Tout écart, schéma divergent, migration échouée ou résultat inexpliqué impose l’arrêt du déploiement : garder la production arrêtée le temps du diagnostic ou revenir à l’ancienne application. Ne pas faire `migrate reset`, `db push`, `migrate resolve` improvisé, seed, suppression de table/volume ou restauration sur la production pour contourner le problème. La copie isolée et son volume sont conservés ; aucune suppression n’est nécessaire.
+
+### 3. Migrer la production, accorder l’accès privé et démarrer
+
+Continuer uniquement si l’archive a une copie indépendante vérifiée et si les comparaisons de restauration et de migration ont réussi. Les noms de base et l’état des conteneurs doivent toujours correspondre à ceux vérifiés à l’étape1.
+
+```bash
+test "$(dc exec -T db sh -c 'printf %s "$POSTGRES_DB"')" = "$production_db"
+dc up --no-deps --force-recreate --exit-code-from migrate migrate
+dc run --rm --no-deps -T migrate node node_modules/prisma/build/index.js migrate status
+dc run --rm --no-deps -T migrate node scripts/docker/finance-integrity.mjs \
+  --expected-database "$production_db" > "$finance_work/production-after.json"
+compare_finance production-before.json production-after.json
+
+read -r -p 'Identifiant existant du propriétaire (pas celui de la secrétaire) : ' finance_owner
+test -n "$finance_owner"
+dc run --rm --no-deps -T admin node node_modules/tsx/dist/cli.mjs \
+  scripts/docker/private-finance-access.ts --identifier "$finance_owner" \
+  --confirm-identifier "$finance_owner" --database-name "$production_db" --grant
+
+dc up -d --wait app
+curl --fail --silent --show-error http://127.0.0.1:3000/api/health
+dc ps -a
+dc logs --tail 80 app migrate
+```
+
+Après le démarrage, vérifier avec **les deux comptes** les salles, professeurs, séances, encaissements, anciens impayés, produits, stocks, achats, ventes, copies, pertes et solde de caisse. Les deux conservent les fonctionnalités existantes. Seul le propriétaire doit voir **Gestion financière** et ses six vues. Avec la secrétaire, vérifier également qu’une URL privée directe ne montre aucune donnée et que `GET /api/gestion-financiere` renvoie403. Avec un visiteur, cette API renvoie401.
+
+Le module démarre sans salaire, contributeur, dette ou chiffre fictif. Configurer les valeurs réelles et le début du suivi selon le guide. Le propriétaire conserve son mot de passe existant. Pour révoquer la capacité plus tard, relancer la même commande avec `--revoke`. Pour un transfert à une autre personne, révoquer d’abord l’ancien propriétaire. Il n’existe pas d’API web permettant à la secrétaire d’accorder ce droit.
+
+Les inventaires avant/après doivent être comparés **avant** les connexions et nouvelles saisies : une connexion réussie modifie légitimement `lastLoginAt`. Ne pas présenter cette variation ultérieure comme une perte de données ou ignorer d’autres différences sans diagnostic.
+
+### Retour arrière sans effacement
+
+Si la migration additive est terminée mais que la nouvelle application échoue, utiliser l’image conservée, en gardant les nouvelles tables et les données. Le même volume reste monté :
+
+```bash
+docker compose --env-file .env.production \
+  -f docker-compose.prod.yml -f docker-compose.http.yml \
+  -f "$finance_work/rollback.yml" up -d --no-deps --wait app
+curl --fail --silent --show-error http://127.0.0.1:3000/api/health
+```
+
+Ne pas supprimer les nouvelles tables et ne pas relancer automatiquement les migrations ou une restauration complète. Restaurer une ancienne archive sur la production effacerait les opérations effectuées depuis cette sauvegarde : cela nécessite une décision explicite, une sauvegarde de l’état actuel et une procédure séparée. Conserver le tag d’image précédente, l’archive, sa copie indépendante et les rapports privés.
+
 ## Reprise d’un ancien impayé
 
 La fonctionnalité **Saisir un ancien solde** nécessite la migration additive `20261128000900_opening_balances`. Pour un VPS déjà installé, suivre la procédure de mise à jour de ce guide : construire les deux images, arrêter l’application, appliquer les migrations puis redémarrer après réussite. Conserver les secrets et le volume existants. Après l’enregistrement d’une reprise, une ancienne version qui ignore ces dettes n’est plus un retour arrière compatible.
@@ -299,7 +469,7 @@ Après publication de ces fichiers dans Git, exécuter sur le VPS déjà install
 )
 ```
 
-Le mot de passe est demandé deux fois avec saisie masquée : choisir entre 12 et 256 caractères. Ne pas l’ajouter à la commande, à un fichier Git, à une variable exportée ou à `.env.production`. L’identifiant `secretaire` peut être remplacé par un identifiant personnel. Le nom affiché peut aussi être personnalisé. Le compte conserve le libellé de droits « Administrateur » puisque ses autorisations sont identiques. Pour une installation HTTPS, retirer uniquement `-f docker-compose.http.yml` des commandes.
+Le mot de passe est demandé deux fois avec saisie masquée : choisir entre 12 et 256 caractères. Ne pas l’ajouter à la commande, à un fichier Git, à une variable exportée ou à `.env.production`. L’identifiant `secretaire` peut être remplacé par un identifiant personnel. Le nom affiché peut aussi être personnalisé. Le compte conserve tous les droits opérationnels existants et le libellé « Administrateur ». La nouvelle Gestion financière privée exige une autorisation propriétaire distincte et n’est jamais accordée par cette création de compte. Pour une installation HTTPS, retirer uniquement `-f docker-compose.http.yml` des commandes.
 
 Cette opération reconstruit seulement l’image d’outillage partagée par `migrate` et `admin`. La commande `build migrate` construit l’image sans exécuter les migrations ; `run --no-deps` démarre l’outil ponctuel, sans redémarrer l’application ou la base. Conserver les mêmes secrets et volumes. L’outil d’initialisation du premier administrateur reste séparé : il ne peut pas ajouter ce compte lorsqu’un administrateur existe déjà.
 

@@ -1,4 +1,4 @@
-# Centre Formation Manager — Phase 5
+# Centre Formation Manager
 
 Application locale d’administration d’un centre privé en Tunisie, en français. **Les professeurs paient le centre pour l’utilisation de ses salles.** Les montants sont exprimés en DT avec trois décimales et les horaires utilisent Africa/Tunis. Seul l’administrateur se connecte ; les professeurs sont des fiches de gestion.
 
@@ -6,7 +6,7 @@ Le déploiement Docker de production sur Ubuntu est décrit dans [DEPLOYMENT.md]
 
 Le même guide propose un accès HTTP par IP activé explicitement avec `docker-compose.http.yml`. Cette option conserve la base privée et les données existantes ; elle transmet les identifiants sans chiffrement.
 
-Un compte supplémentaire, par exemple **secretaire**, peut disposer des mêmes droits avec son propre mot de passe. Sa création depuis le VPS est décrite dans [DEPLOYMENT.md](DEPLOYMENT.md#ajouter-un-compte-secrétaire-avec-tous-les-droits) et conserve les données existantes.
+Un compte supplémentaire, par exemple **secretaire**, conserve tous les droits des modules existants avec son propre mot de passe. Sa création depuis le VPS est décrite dans [DEPLOYMENT.md](DEPLOYMENT.md#ajouter-un-compte-secrétaire-avec-tous-les-droits) et conserve les données existantes. La nouvelle [Gestion financière privée](docs/GESTION-FINANCIERE.md) exige une autorisation distincte, accordée explicitement au propriétaire depuis le serveur.
 
 ## Démarrer sous Windows
 
@@ -34,7 +34,7 @@ npm.cmd run db:generate
 npm.cmd run db:migrate
 ```
 
-Cette version inclut `20261128000900_opening_balances` pour les anciens soldes impayés et la migration additive `20261207001000_buvette` pour le nouveau registre de buvette. Appliquer les onze migrations avant de démarrer cette version ; les migrations antérieures sont conservées. La commande peut être relancée. Pour une première installation :
+Cette version inclut `20261128000900_opening_balances` pour les anciens soldes impayés, `20261207001000_buvette` et la migration additive `20261216001000_private_finance`. Appliquer les douze migrations avant de démarrer cette version ; les migrations antérieures sont conservées. Pour une base existante, suivre d’abord la sauvegarde/restauration de [DEPLOYMENT.md](DEPLOYMENT.md#gestion-financière-privée--migration-et-déploiement-manuel). La commande peut être relancée. Pour une première installation :
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Initialize-Local.ps1

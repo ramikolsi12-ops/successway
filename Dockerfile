@@ -42,6 +42,8 @@ COPY --chown=1001:1001 prisma ./prisma
 COPY --chown=1001:1001 tsconfig.json ./
 COPY --chown=1001:1001 scripts/docker/init-admin.mjs ./scripts/docker/init-admin.mjs
 COPY --chown=1001:1001 scripts/docker/create-admin.ts ./scripts/docker/create-admin.ts
+COPY --chown=1001:1001 scripts/docker/private-finance-access.ts ./scripts/docker/private-finance-access.ts
+COPY --chown=1001:1001 scripts/docker/finance-integrity.mjs scripts/docker/compare-finance-integrity.mjs ./scripts/docker/
 COPY --chown=1001:1001 src/lib/password.ts src/lib/business-error.ts ./src/lib/
 COPY --chown=1001:1001 src/validations/auth.ts src/validations/locale.ts ./src/validations/
 USER 1001:1001

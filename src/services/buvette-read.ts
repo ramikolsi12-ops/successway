@@ -25,8 +25,8 @@ export async function getBuvetteOperation(id: string) {
   return operationRow(operation);
 }
 
-function stats(rows: OperationRow[], openingBalance: string, closingBalance: string): BuvetteStatistics {
-  const sum = (select: (row: OperationRow) => string) => rows.reduce((total, row) => total.plus(select(row)), new D(0));
+export function buvetteStatistics(rows: Pick<OperationRow, "kind" | "amount" | "projection" | "lines">[], openingBalance = "0.000", closingBalance = "0.000"): BuvetteStatistics {
+  const sum = (select: (row: Pick<OperationRow, "kind" | "amount" | "projection" | "lines">) => string) => rows.reduce((total, row) => total.plus(select(row)), new D(0));
   const sales = sum(row => row.kind === "SALE" ? row.amount : "0");
   const copies = sum(row => row.kind === "COPY" ? row.amount : "0");
   const cogs = sum(row => row.projection.cogs), retailLoss = sum(row => row.projection.retailLoss), consumableLoss = sum(row => row.projection.consumableLoss);
@@ -82,7 +82,7 @@ export async function buvetteOverview(input: unknown = {}): Promise<BuvetteOverv
     return { from, to, currentCash: balance.toFixed(3), retailStock: productRows.filter(product => product.kind === "RETAIL").reduce((sum, product) => sum.plus(product.value), new D(0)).toFixed(3), consumableStock: productRows.filter(product => product.kind === "CONSUMABLE").reduce((sum, product) => sum.plus(product.value), new D(0)).toFixed(3),
       available: productRows.filter(product => product.status === "AVAILABLE").length, low: productRows.filter(product => product.status === "LOW").length, empty: productRows.filter(product => product.status === "EMPTY").length,
       hasOpeningCash: active.some(row => row.kind === "OPENING_CASH"), products: productRows, categories: categories.map(row => ({ id: row.id, name: row.name })), rates: rates.map(row => ({ kind: row.kind, price: row.price.toFixed(3) })), users: users.map(row => ({ id: row.id, name: row.displayName })),
-      statistics: stats(selected, opening.toFixed(3), closing.toFixed(3)), history: { items: history.slice((filters.page - 1) * 20, filters.page * 20), total: history.length, page: filters.page }, cash: { items: cashRows.slice((filters.cashPage - 1) * 20, filters.cashPage * 20), total: cashRows.length, page: filters.cashPage },
-      charts: { daily: [...daily].sort(([a], [b]) => a.localeCompare(b)).map(([date, rows]) => { const value = stats(rows, "0", "0"); return { date, sales: value.sales, copies: value.copies, losses: value.losses }; }), monthly: [...monthly].sort(([a], [b]) => a.localeCompare(b)).map(([month, rows]) => { const value = stats(rows, "0", "0"); return { month, revenue: value.revenue, netProfit: value.netProfit }; }), bestProducts: [...best.values()].sort((a, b) => b.quantity.cmp(a.quantity) || b.revenue.cmp(a.revenue)).slice(0, 10).map(value => ({ name: value.name, quantity: value.quantity.toFixed(3), revenue: value.revenue.toFixed(3) })) } };
+      statistics: buvetteStatistics(selected, opening.toFixed(3), closing.toFixed(3)), history: { items: history.slice((filters.page - 1) * 20, filters.page * 20), total: history.length, page: filters.page }, cash: { items: cashRows.slice((filters.cashPage - 1) * 20, filters.cashPage * 20), total: cashRows.length, page: filters.cashPage },
+      charts: { daily: [...daily].sort(([a], [b]) => a.localeCompare(b)).map(([date, rows]) => { const value = buvetteStatistics(rows, "0", "0"); return { date, sales: value.sales, copies: value.copies, losses: value.losses }; }), monthly: [...monthly].sort(([a], [b]) => a.localeCompare(b)).map(([month, rows]) => { const value = buvetteStatistics(rows, "0", "0"); return { month, revenue: value.revenue, netProfit: value.netProfit }; }), bestProducts: [...best.values()].sort((a, b) => b.quantity.cmp(a.quantity) || b.revenue.cmp(a.revenue)).slice(0, 10).map(value => ({ name: value.name, quantity: value.quantity.toFixed(3), revenue: value.revenue.toFixed(3) })) } };
   }, { isolationLevel: "RepeatableRead", timeout: 60000 });
 }

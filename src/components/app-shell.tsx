@@ -7,13 +7,14 @@ import { useState } from "react";
 import { Avatar, Button, Drawer, Menu, Modal, Tag } from "antd";
 import {
   AppstoreOutlined, CalendarOutlined,
-  CreditCardOutlined, HomeOutlined, LogoutOutlined, CoffeeOutlined,
+  CreditCardOutlined, HomeOutlined, LogoutOutlined, CoffeeOutlined, SafetyCertificateOutlined,
   MenuFoldOutlined, MenuUnfoldOutlined, MenuOutlined, SettingOutlined, UserOutlined,
 } from "@ant-design/icons";
 import { navigation } from "@/lib/navigation";
 import { CentreLogo } from "@/components/centre-logo";
 import type { CentreBranding } from "@/types/settings";
 import { buvetteSections } from "@/features/buvette/shared";
+import { financeSections } from "@/types/private-finance";
 
 const icons = {
   "tableau-de-bord": AppstoreOutlined,
@@ -22,25 +23,28 @@ const icons = {
   professeurs: UserOutlined,
   paiements: CreditCardOutlined,
   buvette: CoffeeOutlined,
+  "gestion-financiere": SafetyCertificateOutlined,
   parametres: SettingOutlined,
 };
 
-export function AppShell({ children, displayName, branding }: { children: React.ReactNode; displayName: string; branding: CentreBranding }) {
+export function AppShell({ children, displayName, branding, privateFinance = false }: { children: React.ReactNode; displayName: string; branding: CentreBranding; privateFinance?: boolean }) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [modal, contextHolder] = Modal.useModal();
-  const current = navigation.find(item => path === `/${item.key}` || path.startsWith(`/${item.key}/`));
+  const availableNavigation = navigation.filter(item => item.key !== "gestion-financiere" || privateFinance);
+  const current = availableNavigation.find(item => path === `/${item.key}` || path.startsWith(`/${item.key}/`));
   const sidebar = (compact = false) => <>
     <Link href="/tableau-de-bord" className="brand" title={branding.name} onClick={() => setOpen(false)}>
       <CentreLogo branding={branding} />
       <span className="brand-name">{branding.name}<span className="brand-subtitle">ADMINISTRATION</span></span>
     </Link>
     <div className="nav-caption">ESPACE ADMINISTRATEUR</div>
-    <Menu theme="dark" mode="inline" inlineCollapsed={compact} defaultOpenKeys={path.startsWith("/buvette") ? ["buvette"] : []} selectedKeys={[current?.key === "buvette" ? `buvette-${path.split("/")[2] ?? "dashboard"}` : current?.key ?? ""]} items={navigation.map(item => {
+    <Menu theme="dark" mode="inline" inlineCollapsed={compact} defaultOpenKeys={path.startsWith("/buvette") ? ["buvette"] : privateFinance && path.startsWith("/gestion-financiere") ? ["gestion-financiere"] : []} selectedKeys={[current?.key === "buvette" ? `buvette-${path.split("/")[2] ?? "dashboard"}` : current?.key === "gestion-financiere" ? `finance-${path.split("/")[2] ?? "overview"}` : current?.key ?? ""]} items={availableNavigation.map(item => {
       const Icon = icons[item.key];
       if (item.key === "buvette") return { key: item.key, icon: <Icon />, label: item.label, children: buvetteSections.map(section => ({ key: `buvette-${section.key || "dashboard"}`, label: <Link href={`/buvette${section.key ? `/${section.key}` : ""}`} onClick={() => setOpen(false)}>{section.label}</Link> })) };
+      if (item.key === "gestion-financiere") return { key: item.key, icon: <Icon />, label: item.label, children: financeSections.map(section => ({ key: `finance-${section.key || "overview"}`, label: <Link href={`/gestion-financiere${section.key ? `/${section.key}` : ""}`} prefetch={false} onClick={() => setOpen(false)}>{section.label}</Link> })) };
       return { key: item.key, icon: <Icon />, label: <Link href={`/${item.key}`} onClick={() => setOpen(false)}>{item.label}</Link> };
     })} />
     <div className="sidebar-footer"><Button className="sidebar-logout" type="text" icon={<LogoutOutlined />} loading={loggingOut} onClick={logout} title="Se déconnecter" aria-label="Se déconnecter">{!compact && "Se déconnecter"}</Button>{!compact && <span>Français · TND · Africa/Tunis</span>}</div>

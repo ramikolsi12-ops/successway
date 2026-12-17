@@ -10,5 +10,9 @@ src/generated/
 !.env.production.example
 .local/
 backups/
+*.dump
+*.dump.partial
+*.backup
+*.sql.gz
 *.tsbuildinfo
 *.log
