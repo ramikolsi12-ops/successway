@@ -34,7 +34,7 @@ npm.cmd run db:generate
 npm.cmd run db:migrate
 ```
 
-Cette version inclut `20261128000900_opening_balances` pour les anciens soldes impayés, `20261207001000_buvette` et la migration additive `20261216001000_private_finance`. Appliquer les douze migrations avant de démarrer cette version ; les migrations antérieures sont conservées. Pour une base existante, suivre d’abord la sauvegarde/restauration de [DEPLOYMENT.md](DEPLOYMENT.md#gestion-financière-privée--migration-et-déploiement-manuel). La commande peut être relancée. Pour une première installation :
+Cette version inclut `20261128000900_opening_balances` pour les anciens soldes impayés, `20261207001000_buvette`, `20261216001000_private_finance` et `20261217001000_debt_references`. Appliquer les treize migrations avant de démarrer cette version ; les migrations antérieures sont conservées. La dernière ajoute seulement trois tables pour les références horodatées de dette et ne réinitialise aucune configuration existante. Pour une base existante, suivre d’abord la sauvegarde/restauration de [DEPLOYMENT.md](DEPLOYMENT.md#gestion-financière-privée--migration-et-déploiement-manuel). La commande peut être relancée. Pour une première installation :
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Initialize-Local.ps1

@@ -277,7 +277,9 @@ Après mise à jour, vérifier la connexion avec les deux comptes, les pages et 
 
 ## Gestion financière privée — migration et déploiement manuel
 
-Le guide fonctionnel est [GESTION-FINANCIERE.md](docs/GESTION-FINANCIERE.md). Cette phase ajoute uniquement la migration `20261216001000_private_finance`, sans modifier les onze migrations antérieures. Les comptes et mots de passe existants sont conservés ; aucune autorisation privée n’est attribuée automatiquement. Aucune variable d’environnement supplémentaire n’est nécessaire.
+Le guide fonctionnel est [GESTION-FINANCIERE.md](docs/GESTION-FINANCIERE.md). La correction de la dette ajoute `20261217001000_debt_references` : trois nouvelles tables, sans conversion ni réinitialisation des dettes existantes. Si la phase privée n’est pas encore installée, `20261216001000_private_finance` sera également appliquée. Les douze anciennes migrations restent inchangées. Les comptes, mots de passe, secrets et permissions existants sont conservés. Aucune variable d’environnement supplémentaire n’est nécessaire. Le [compte rendu de cette correction](docs/CORRECTION-DETTE-REFERENCE.md) décrit les vérifications et limites.
+
+Une répétition faite avec l’ancien code ne valide pas cette version. Après son commit et son envoi au dépôt par l’opérateur, recommencer les étapes ci-dessous avec de nouvelles images et une **nouvelle sauvegarde figée**. Ne pas réutiliser l’ancien script ponctuel `.local/private-finance/deploy-verified.sh`, ses images ou son attestation de commit pour cette correction. Aucune étape de ce guide ne réinitialise la dette applicative ; la nouvelle référence nécessite ensuite une confirmation dans l’interface propriétaire.
 
 **Ne pas exécuter cette procédure avant validation de la version et autorisation du déploiement.** Les commandes ci-dessous sont destinées à l’opérateur sur le VPS ; elles n’ont pas été exécutées sur la production pendant le développement. Le test local porte sur une archive de données fictives. Il faut encore restaurer et comparer une sauvegarde de la production réelle avant sa migration. Ne jamais utiliser cette copie pour des tests qui enverraient des messages ou connecteraient des services externes.
 
@@ -293,19 +295,26 @@ set +x
 set -euo pipefail
 umask 077
 dc() {
-  docker compose --env-file .env.production \
+  docker compose -p successway --env-file .env.production \
     -f docker-compose.prod.yml -f docker-compose.http.yml "$@"
 }
 dc config --quiet
 dc ps -a
 test -z "$(git status --porcelain)"
 previous_commit="$(git rev-parse HEAD)"
-previous_image="$(dc images -q app)"
+original_app="$(dc ps -q app)"
+test -n "$original_app"
+test "$(docker inspect "$original_app" --format '{{.State.Running}}')" = true
+previous_image="$(docker inspect "$original_app" --format '{{.Image}}')"
 test -n "$previous_image"
 previous_tag="successway-app:avant-finance-$(date -u +%Y%m%dT%H%M%SZ)"
 docker image tag "$previous_image" "$previous_tag"
 printf 'Commit précédent : %s\nImage conservée : %s\n' "$previous_commit" "$previous_tag"
-dc run --rm --no-deps -T migrate node node_modules/prisma/build/index.js migrate status
+dc exec -T db sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+SELECT migration_name, finished_at IS NOT NULL AS terminee,
+       rolled_back_at IS NOT NULL AS annulee
+FROM "_prisma_migrations" ORDER BY started_at DESC LIMIT 5;
+SQL
 
 git pull --ff-only
 dc config --quiet
@@ -314,12 +323,21 @@ git diff "$previous_commit" -- prisma/migrations
 dc build app migrate
 tools_image="$(dc config --images migrate | awk '/^successway-tools:/ { print }' | sort -u)"
 test -n "$tools_image"
+app_image="$(dc config --images app | awk '/^successway-app:/ { print }' | sort -u)"
+test -n "$app_image"
 dc up -d --wait db
 
 finance_work="$HOME/successway-backups/finance-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$finance_work"
+chmod 700 "$finance_work"
+git rev-parse HEAD > "$finance_work/tested-commit.txt"
+docker image inspect "$tools_image" --format '{{.Id}}' > "$finance_work/tools-image-id.txt"
+docker image inspect "$app_image" --format '{{.Id}}' > "$finance_work/app-image-id.txt"
 production_db="$(dc exec -T db sh -c 'printf %s "$POSTGRES_DB"')"
 test -n "$production_db"
+production_container="$(dc ps -q db)"
+test "$(docker inspect "$production_container" --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}')" = successway_postgres_data
+dc run --rm --no-deps -T -e EXPECTED_DATABASE="$production_db" migrate node -e 'const u=new URL(process.env.DATABASE_URL); if(u.hostname!=="db" || decodeURIComponent(u.pathname.slice(1))!==process.env.EXPECTED_DATABASE) process.exit(1);'
 dc stop app
 dc run --rm --no-deps -T migrate node scripts/docker/finance-integrity.mjs \
   --expected-database "$production_db" > "$finance_work/production-before.json"
@@ -371,12 +389,15 @@ restore_auth_secret="$(openssl rand -hex 32)"
 } > "$finance_work/restore.env"
 unset restore_password restore_auth_secret
 tc() {
-  docker compose -p "$rehearsal_project" --env-file "$finance_work/restore.env" \
+  env -u DATABASE_URL -u POSTGRES_USER -u POSTGRES_PASSWORD -u POSTGRES_DB \
+    -u NEXTAUTH_URL -u NEXTAUTH_SECRET -u APP_IMAGE_TAG -u ALLOW_INSECURE_HTTP \
+    docker compose -p "$rehearsal_project" --env-file "$finance_work/restore.env" \
     -f docker-compose.prod.yml "$@"
 }
 tc config --quiet
 tc up -d --wait db
 test "$(tc ps -q db)" != "$(dc ps -q db)"
+test "$(docker inspect "$(tc ps -q db)" --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}')" = "${rehearsal_project}_postgres_data"
 test "$(tc exec -T db sh -c 'printf %s "$POSTGRES_DB"')" = successway_finance_restore
 tc exec -T db sh -c \
   'test "$POSTGRES_DB" = successway_finance_restore && exec pg_restore --exit-on-error --no-owner --no-privileges -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
@@ -398,7 +419,7 @@ compare_finance restored-before.json restored-after.json
 tc stop db
 ```
 
-Le comparateur vérifie les nombres de lignes, toutes les valeurs et relations par empreintes de 24 tables existantes, sept agrégats (charges, encaissements, affectations, caisse buvette, quantité/coût de stock et bénéfice buvette), et les anciennes migrations/checksums. Il ne compare pas la nouvelle ligne de suivi de migration comme une donnée métier. Les rapports détaillés restent privés et ne contiennent pas de mots de passe ou de lignes personnelles, seulement des empreintes, compteurs et agrégats financiers.
+Le comparateur vérifie les nombres de lignes, toutes les valeurs et relations par empreintes de chaque table déjà présente : 24 tables opérationnelles, les 8 tables privées si elles existent et les 3 tables de références si cette migration a déjà été appliquée. Il contrôle aussi sept agrégats (charges, encaissements, affectations, caisse buvette, quantité/coût de stock et bénéfice buvette), et les anciennes migrations/checksums. Pour une installation à douze migrations, les **32 tables antérieures**, y compris salaires, logement, agriculture, apports, configurations et audits privés, doivent être identiques. Il ne compare pas la nouvelle ligne de suivi de migration comme une donnée métier. Les rapports restent privés et ne contiennent ni mots de passe ni lignes personnelles, seulement des empreintes, compteurs et agrégats.
 
 Tout écart, schéma divergent, migration échouée ou résultat inexpliqué impose l’arrêt du déploiement : garder la production arrêtée le temps du diagnostic ou revenir à l’ancienne application. Ne pas faire `migrate reset`, `db push`, `migrate resolve` improvisé, seed, suppression de table/volume ou restauration sur la production pour contourner le problème. La copie isolée et son volume sont conservés ; aucune suppression n’est nécessaire.
 
@@ -407,20 +428,33 @@ Tout écart, schéma divergent, migration échouée ou résultat inexpliqué imp
 Continuer uniquement si l’archive a une copie indépendante vérifiée et si les comparaisons de restauration et de migration ont réussi. Les noms de base et l’état des conteneurs doivent toujours correspondre à ceux vérifiés à l’étape1.
 
 ```bash
+read -r -p 'SHA256 lu sur la copie telechargee sur le PC : ' independent_sha
+expected_sha="$(sha256sum "$finance_work/database.dump" | awk '{print $1}')"
+[[ "$independent_sha" =~ ^[A-Fa-f0-9]{64}$ ]]
+test "${independent_sha,,}" = "$expected_sha"
+test "$(cat "$finance_work/tested-commit.txt")" = "$(git rev-parse HEAD)"
+test -z "$(git status --porcelain)"
+test "$(docker image inspect "$tools_image" --format '{{.Id}}')" = "$(cat "$finance_work/tools-image-id.txt")"
+test "$(docker image inspect "$app_image" --format '{{.Id}}')" = "$(cat "$finance_work/app-image-id.txt")"
+test "$(docker inspect "$original_app" --format '{{.State.Running}}')" = false
 test "$(dc exec -T db sh -c 'printf %s "$POSTGRES_DB"')" = "$production_db"
+test "$(dc ps -q db)" = "$production_container"
+dc run --rm --no-deps -T migrate node scripts/docker/finance-integrity.mjs \
+  --expected-database "$production_db" > "$finance_work/production-still-frozen.json"
+compare_finance production-before.json production-still-frozen.json
 dc up --no-deps --force-recreate --exit-code-from migrate migrate
 dc run --rm --no-deps -T migrate node node_modules/prisma/build/index.js migrate status
 dc run --rm --no-deps -T migrate node scripts/docker/finance-integrity.mjs \
   --expected-database "$production_db" > "$finance_work/production-after.json"
 compare_finance production-before.json production-after.json
 
-read -r -p 'Identifiant existant du propriétaire (pas celui de la secrétaire) : ' finance_owner
-test -n "$finance_owner"
+finance_owner=administrateur
+# Seulement si la capacité privée n’a pas déjà été accordée à ce propriétaire.
 dc run --rm --no-deps -T admin node node_modules/tsx/dist/cli.mjs \
   scripts/docker/private-finance-access.ts --identifier "$finance_owner" \
   --confirm-identifier "$finance_owner" --database-name "$production_db" --grant
 
-dc up -d --wait app
+dc up -d --no-deps --force-recreate --wait app
 curl --fail --silent --show-error http://127.0.0.1:3000/api/health
 dc ps -a
 dc logs --tail 80 app migrate
@@ -428,7 +462,7 @@ dc logs --tail 80 app migrate
 
 Après le démarrage, vérifier avec **les deux comptes** les salles, professeurs, séances, encaissements, anciens impayés, produits, stocks, achats, ventes, copies, pertes et solde de caisse. Les deux conservent les fonctionnalités existantes. Seul le propriétaire doit voir **Gestion financière** et ses six vues. Avec la secrétaire, vérifier également qu’une URL privée directe ne montre aucune donnée et que `GET /api/gestion-financiere` renvoie403. Avec un visiteur, cette API renvoie401.
 
-Le module démarre sans salaire, contributeur, dette ou chiffre fictif. Configurer les valeurs réelles et le début du suivi selon le guide. Le propriétaire conserve son mot de passe existant. Pour révoquer la capacité plus tard, relancer la même commande avec `--revoke`. Pour un transfert à une autre personne, révoquer d’abord l’ancien propriétaire. Il n’existe pas d’API web permettant à la secrétaire d’accorder ce droit.
+Sur une première installation, le module démarre sans salaire, contributeur, dette ou chiffre fictif. Sur une installation existante, les données privées et la signification de l’ancienne dette sont conservées. Le propriétaire peut ensuite choisir **Redéfinir la dette restante actuelle**, saisir le montant réel et confirmer : cette opération crée une référence avec l’heure serveur et commence avec une contribution nulle. **Corriger le montant de référence** conserve l’instant et les variations ; **Ajouter une nouvelle dette** augmente le montant à couvrir sans changer la référence. Ces actions ne doivent pas être faites pour simplement tester la production. Le propriétaire conserve son mot de passe existant. Pour révoquer la capacité plus tard, utiliser `--revoke`. Il n’existe pas d’API web permettant à la secrétaire d’accorder ce droit.
 
 Les inventaires avant/après doivent être comparés **avant** les connexions et nouvelles saisies : une connexion réussie modifie légitimement `lastLoginAt`. Ne pas présenter cette variation ultérieure comme une perte de données ou ignorer d’autres différences sans diagnostic.
 
@@ -436,8 +470,15 @@ Les inventaires avant/après doivent être comparés **avant** les connexions et
 
 Si la migration additive est terminée mais que la nouvelle application échoue, utiliser l’image conservée, en gardant les nouvelles tables et les données. Le même volume reste monté :
 
+Si une nouvelle référence a déjà été enregistrée avec cette version, une image ancienne ne sait pas la lire. Avant de la relancer, suspendre l’accès privé du propriétaire avec l’outil actuel ; les autres fonctions et les droits opérationnels de la secrétaire sont conservés. Ne rétablir la capacité qu’après retour à la version corrigée et vérification des références.
+
 ```bash
-docker compose --env-file .env.production \
+# Nécessaire pour un retour à une image qui ignore les nouvelles références.
+dc run --rm --no-deps -T admin node node_modules/tsx/dist/cli.mjs \
+  scripts/docker/private-finance-access.ts --identifier administrateur \
+  --confirm-identifier administrateur --database-name "$production_db" --revoke
+
+docker compose -p successway --env-file .env.production \
   -f docker-compose.prod.yml -f docker-compose.http.yml \
   -f "$finance_work/rollback.yml" up -d --no-deps --wait app
 curl --fail --silent --show-error http://127.0.0.1:3000/api/health
@@ -577,7 +618,9 @@ Une mise à jour doit construire la nouvelle image, arrêter l’ancienne applic
 
 ## Mise à jour du dépôt et des conteneurs — configuration HTTPS
 
-Prévoir une fenêtre de maintenance et disposer d’une sauvegarde exploitable avant une mise à jour comportant des migrations sur des données réelles. La création d’un système de sauvegarde est hors de cette phase. Le bloc suivant conserve une référence à l’ancienne image, construit la nouvelle pendant que l’ancienne tourne encore, puis arrête l’application avant toute migration. Son sous-shell s’arrête à la première erreur.
+Pour la correction de la dette et les migrations financières, utiliser **la procédure complète « Gestion financière privée — migration et déploiement manuel » ci-dessus**, avec sauvegarde fraîche, copie hors VPS, restauration isolée et comparaisons. Le raccourci générique de cette section ne remplace pas ces contrôles.
+
+Prévoir une fenêtre de maintenance et disposer d’une sauvegarde exploitable avant une mise à jour comportant des migrations sur des données réelles. Le bloc suivant conserve une référence à l’ancienne image, construit la nouvelle pendant que l’ancienne tourne encore, puis arrête l’application avant toute migration. Son sous-shell s’arrête à la première erreur.
 
 ```bash
 (

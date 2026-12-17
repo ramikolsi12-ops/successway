@@ -53,6 +53,9 @@ model AdminUser {
   financeEntries FinanceEntry[]
   financeCommands FinanceCommand[]
   financeAudits FinanceAudit[]
+  financeDebtReferences FinanceDebtReference[]
+  financeDebtCorrections FinanceDebtCorrection[]
+  financeDebtDecisions FinanceDebtDecision[]
 }
 
 model LoginAttempt {
@@ -547,6 +550,61 @@ model FinanceDebtConfiguration {
   initialAmount     Decimal  @db.Decimal(14, 3)
   trackingStartDate DateTime @db.Date
   createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  corrections       FinanceDebtCorrection[]
+}
+
+// New references never rewrite an existing date-based configuration or its history.
+model FinanceDebtReference {
+  id            String   @id @default(uuid()) @db.Uuid
+  sequence      Int      @unique @default(autoincrement())
+  initialAmount Decimal  @db.Decimal(14, 3)
+  referenceAt   DateTime @db.Timestamptz(3)
+  snapshot      Json
+  reason        String   @db.VarChar(1000)
+  notes         String?  @db.VarChar(2000)
+  adminId       String   @db.Uuid
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  admin         AdminUser @relation(fields: [adminId], references: [id], onDelete: Restrict)
+  corrections   FinanceDebtCorrection[]
+  decisions     FinanceDebtDecision[]
+
+  @@index([referenceAt, sequence])
+}
+
+// Correcting the amount keeps the original reference instant and snapshot.
+model FinanceDebtCorrection {
+  id                    String   @id @default(uuid()) @db.Uuid
+  sequence              Int      @unique @default(autoincrement())
+  referenceId           String?  @db.Uuid
+  legacyConfigurationId String?  @db.Uuid
+  initialAmount         Decimal  @db.Decimal(14, 3)
+  reason                String   @db.VarChar(1000)
+  notes                 String?  @db.VarChar(2000)
+  adminId               String   @db.Uuid
+  createdAt             DateTime @default(now()) @db.Timestamptz(3)
+  reference             FinanceDebtReference? @relation(fields: [referenceId], references: [id], onDelete: Restrict)
+  legacyConfiguration   FinanceDebtConfiguration? @relation(fields: [legacyConfigurationId], references: [id], onDelete: Restrict)
+  admin                 AdminUser @relation(fields: [adminId], references: [id], onDelete: Restrict)
+
+  @@index([referenceId, sequence])
+  @@index([legacyConfigurationId, sequence])
+}
+
+// Append-only owner decisions for new, backdated source lineages.
+model FinanceDebtDecision {
+  id          String   @id @default(uuid()) @db.Uuid
+  sequence    Int      @unique @default(autoincrement())
+  referenceId String   @db.Uuid
+  family      String   @db.VarChar(10)
+  rootId      String   @db.Uuid
+  included    Boolean
+  reason      String   @db.VarChar(1000)
+  adminId     String   @db.Uuid
+  decidedAt   DateTime @db.Timestamptz(3)
+  reference   FinanceDebtReference @relation(fields: [referenceId], references: [id], onDelete: Restrict)
+  admin       AdminUser @relation(fields: [adminId], references: [id], onDelete: Restrict)
+
+  @@index([referenceId, family, rootId, sequence])
 }
 
 model FinanceCommand {

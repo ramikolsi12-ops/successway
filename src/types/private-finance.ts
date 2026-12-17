@@ -16,6 +16,26 @@ export type FinanceFlow = {
   date: string; source: "RECEIPT" | "BUVETTE" | FinanceEntryKind;
   activity?: FinanceActivity; amount: string; revenue?: string; cost?: string; contributorId?: string;
 };
+export type FinanceSourceFamily = "RECEIPT" | "BUVETTE" | "ENTRY";
+export type FinanceSourceLineage = {
+  family: FinanceSourceFamily; rootId: string; currentId: string; originDate: string; originAt: string | null;
+  recordedAt: string; label: string; flow: FinanceFlow | null;
+  valuationChanges?: { operationId: string; version: number; causeRootId: string | null; netDelta: string; costDelta: string }[];
+};
+export type DebtReferenceSnapshot = {
+  version: 1; capturedAt: string; excludedRoots: string[]; sourceDigest: string;
+  sourceCounts: Record<FinanceSourceFamily, number>; historicalTotals: FinanceTotals;
+  valuationCutoffs?: Record<string, number>;
+};
+export type DebtConfiguration = {
+  id: string; versionId: string; mode: "LEGACY_DATE" | "INSTANT"; initialAmount: string;
+  trackingStartDate: string; referenceAt: string | null; notes: string | null;
+};
+export type DebtParticipation = {
+  family: FinanceSourceFamily; rootId: string; currentId: string; label: string; date: string; amount: string;
+  status: "PENDING" | "HISTORICAL" | "INCLUDED"; decisionId: string | null; reason: string | null;
+  historicalAdjustment: string;
+};
 export type FinanceTotals = {
   receipts: string; salaryPaid: string; centreExpenses: string; centreCosts: string; centre: string;
   buvette: string; buvetteRevenue: string; buvetteCosts: string; centreIncludingBuvette: string;
@@ -34,7 +54,11 @@ export type SalaryMonthRow = { month: string; defaultAmount: string | null; expe
 export type FinanceContributorRow = { id: string; name: string; notes: string | null; active: boolean; updatedAt: string; period: string; cumulative: string; count: number; cumulativeCount: number };
 export type FinanceOverview = {
   period: { from: string; to: string; effectiveTo: string; year: number }; today: string;
-  totals: FinanceTotals; cumulative: FinanceTotals; debtConfiguration: { id: string; initialAmount: string; trackingStartDate: string } | null;
+  mode: "GLOBAL" | "PERIOD";
+  totals: FinanceTotals; cumulative: FinanceTotals; debtConfiguration: DebtConfiguration | null;
+  referenceTotals: FinanceTotals | null; referenceContributors: { id: string; name: string; amount: string }[];
+  debtHistory: { id: string; versionId: string; mode: "LEGACY_DATE" | "INSTANT"; initialAmount: string; originalAmount: string; referenceAt: string | null; trackingStartDate: string; reason: string; notes: string | null; adminName: string; corrections: { id: string; initialAmount: string; reason: string; createdAt: string; adminName: string }[] }[];
+  debtParticipation: DebtParticipation[];
   coverage: Coverage; periodStartCoverage: Coverage; currentCoverage: Coverage;
   months: { month: string; totals: FinanceTotals; start: Coverage; end: Coverage }[];
   annual: { year: number; totals: FinanceTotals; closing: Coverage };

@@ -4,10 +4,10 @@ import { Alert, AutoComplete, Checkbox, Form, Input, Modal, Select } from "antd"
 import { apiRequest } from "@/lib/api-client";
 import { createIdempotencyKey } from "@/lib/idempotency-key";
 import { formatMoney } from "@/lib/format";
-import type { FinanceActivity, FinanceContributorRow, FinanceEntryKind, FinanceEntryRow, FinanceOverview } from "@/types/private-finance";
+import type { DebtParticipation, FinanceActivity, FinanceContributorRow, FinanceEntryKind, FinanceEntryRow, FinanceOverview } from "@/types/private-finance";
 
 export type EntryDraft = { kind: FinanceEntryKind; activity?: FinanceActivity; original?: FinanceEntryRow; salaryMonth?: string; amount?: string };
-export type SettingDraft = { mode: "contributor" | "salary-default" | "salary-override" | "debt-config"; contributor?: FinanceContributorRow; month?: string };
+export type SettingDraft = { mode: "contributor" | "salary-default" | "salary-override" | "debt-config"; contributor?: FinanceContributorRow; month?: string; debtAction?: "INITIALIZE" | "CORRECT" | "REDEFINE" };
 const labels = { INCOME: "Enregistrer un revenu", EXPENSE: "Enregistrer une dépense", SALARY_PAYMENT: "Payer le salaire", CONTRIBUTION: "Enregistrer un apport personnel", DEBT: "Ajouter une nouvelle dette" };
 const reasons = ["Électricité", "Eau", "Internet", "Maintenance", "Réparation", "Nettoyage", "Loyer", "Transport", "Semences", "Irrigation", "Main-d’œuvre", "Vente d’huile d’olive"];
 const cleanAmount = (value: string) => value.trim().replace(",", ".");
@@ -50,6 +50,7 @@ export function FinanceEntryForm({ draft, data, onClose, onSaved }: { draft: Ent
     {command.error && <Alert showIcon type="error" title={command.error} />}
     <Form layout="vertical" disabled={command.saving} className="private-finance-form">
       <div className="finance-two"><Form.Item label="Montant (DT)" required><Input inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0,000" maxLength={16} /></Form.Item><Form.Item label="Date effective" required><Input type="date" max={data.today} min="1900-01-01" value={effectiveDate} onChange={e => setDate(e.target.value)} /></Form.Item></div>
+      {!original && data.debtConfiguration?.mode === "INSTANT" && effectiveDate < data.debtConfiguration.trackingStartDate && <Alert type="warning" showIcon title="Opération antidatée : conservée dans l’historique, exclue de la couverture par défaut." description="Si elle représente une nouvelle variation financière réelle, confirmez sa participation avec un motif dans Dette globale après l’enregistrement." />}
       {draft.kind === "DEBT" && <Form.Item label="Activité concernée (facultatif)"><Select allowClear value={activity ?? undefined} onChange={v => setActivity(v ?? null)} options={[{ value: "CENTRE", label: "Centre" }, { value: "HOUSING", label: "Logement" }, { value: "AGRICULTURE", label: "Agriculture" }]} /></Form.Item>}
       {draft.kind === "CONTRIBUTION" && <Form.Item label="Contributeur" required><Select value={contributorId || undefined} onChange={setContributor} options={data.contributors.filter(row => row.active || row.id === original?.contributorId).map(row => ({ value: row.id, label: `${row.name}${row.active ? "" : " (inactif)"}` }))} placeholder="Choisir une personne" /></Form.Item>}
       {draft.kind === "SALARY_PAYMENT" && <><Form.Item label="Mois du salaire" required><Input type="month" value={salaryMonth} onChange={e => setSalaryMonth(e.target.value)} /></Form.Item><Alert type="info" showIcon title="Seule la date effective du paiement détermine la dépense financière. Le montant restant dû sera contrôlé par le serveur." /></>}
@@ -67,20 +68,21 @@ export function FinanceEntryForm({ draft, data, onClose, onSaved }: { draft: Ent
 
 export function FinanceSettingForm({ draft, data, onClose, onSaved }: { draft: SettingDraft; data: FinanceOverview; onClose: () => void; onSaved: () => Promise<void> }) {
   const contributor = draft.contributor, config = data.debtConfiguration;
+  const debtAction = draft.debtAction ?? (config ? "CORRECT" : "INITIALIZE");
   const [selectedMonth, setMonth] = useState(draft.month ?? data.today.slice(0, 7));
   const rule = data.salary.rules.find(row => row.effectiveMonth === selectedMonth), override = data.salary.overrides.find(row => row.month === selectedMonth);
-  const initialAmount = draft.mode === "debt-config" ? config?.initialAmount ?? "" : draft.mode === "salary-default" ? rule?.amount ?? "" : override?.amount ?? "";
-  const [amount, setAmount] = useState(initialAmount), [startDate, setStartDate] = useState(config?.trackingStartDate ?? data.today);
-  const initialNotes = draft.mode === "contributor" ? contributor?.notes : draft.mode === "salary-default" ? rule?.notes : override?.notes;
+  const initialAmount = draft.mode === "debt-config" ? debtAction === "CORRECT" ? config?.initialAmount ?? "" : "" : draft.mode === "salary-default" ? rule?.amount ?? "" : override?.amount ?? "";
+  const [amount, setAmount] = useState(initialAmount);
+  const initialNotes = draft.mode === "debt-config" ? config?.notes : draft.mode === "contributor" ? contributor?.notes : draft.mode === "salary-default" ? rule?.notes : override?.notes;
   const [name, setName] = useState(contributor?.name ?? ""), [active, setActive] = useState(contributor?.active ?? true), [notes, setNotes] = useState(initialNotes ?? "");
   const [restore, setRestore] = useState(false), [reason, setReason] = useState(""), [confirmed, setConfirmed] = useState(false);
   const command = useSave(onClose, onSaved);
-  const titles = { contributor: contributor ? "Modifier le contributeur" : "Ajouter un contributeur", "salary-default": "Salaire mensuel par défaut", "salary-override": "Exception salariale pour un mois", "debt-config": config ? "Corriger la configuration de la dette" : "Configurer la dette initiale" };
+  const titles = { contributor: contributor ? "Modifier le contributeur" : "Ajouter un contributeur", "salary-default": "Salaire mensuel par défaut", "salary-override": "Exception salariale pour un mois", "debt-config": debtAction === "REDEFINE" ? "Redéfinir la dette restante actuelle" : debtAction === "CORRECT" ? "Corriger le montant de référence" : "Initialiser la dette restante actuelle" };
   async function save() {
     if (draft.mode === "contributor") await command.save(`contributeurs${contributor ? `/${contributor.id}` : ""}`, contributor ? "PATCH" : "POST", { name, notes: notes || null, active, ...(contributor ? { expectedUpdatedAt: contributor.updatedAt, changeReason: reason, confirmed } : {}) });
     if (draft.mode === "salary-default") await command.save("salaire-defaut", "POST", { effectiveMonth: selectedMonth, amount: cleanAmount(amount), notes: notes || null, reason, confirmed, expectedUpdatedAt: rule?.updatedAt ?? null });
     if (draft.mode === "salary-override") await command.save("salaire-exception", "POST", { month: selectedMonth, amount: restore ? null : cleanAmount(amount), notes: notes || null, reason, confirmed, expectedUpdatedAt: override?.updatedAt ?? null });
-    if (draft.mode === "debt-config") await command.save("configuration-dette", "POST", { initialAmount: cleanAmount(amount), trackingStartDate: startDate, previousId: config?.id ?? null, reason, confirmed });
+    if (draft.mode === "debt-config") await command.save("configuration-dette", "POST", { action: debtAction, initialAmount: cleanAmount(amount), previousId: config?.versionId ?? null, reason, notes: notes || null, confirmed });
   }
   return <Modal open title={titles[draft.mode]} onCancel={() => { if (!command.saving) onClose(); }} onOk={() => void save()} okText="Enregistrer" cancelText="Annuler" confirmLoading={command.saving} mask={{ closable: !command.saving }} closable={!command.saving} keyboard={!command.saving} width={600}>
     {command.error && <Alert type="error" showIcon title={command.error} />}
@@ -88,11 +90,11 @@ export function FinanceSettingForm({ draft, data, onClose, onSaved }: { draft: S
       {draft.mode === "contributor" ? <><Form.Item label="Nom" required><Input value={name} onChange={e => setName(e.target.value)} maxLength={150} /></Form.Item><Form.Item><Checkbox checked={active} onChange={e => setActive(e.target.checked)}>Contributeur actif</Checkbox></Form.Item><Alert type="info" title="Cette personne n’a aucun compte de connexion. Une désactivation conserve tous ses apports." /></> : <>
         {(draft.mode === "salary-default" || draft.mode === "salary-override") && <Form.Item label={draft.mode === "salary-default" ? "À partir du mois" : "Mois concerné uniquement"} required><Input type="month" value={selectedMonth} onChange={e => { const next = e.target.value; setMonth(next); const record = draft.mode === "salary-default" ? data.salary.rules.find(row => row.effectiveMonth === next) : data.salary.overrides.find(row => row.month === next); setAmount(record?.amount ?? ""); setNotes(record?.notes ?? ""); }} /></Form.Item>}
         {draft.mode === "salary-override" && <Form.Item><Checkbox checked={restore} onChange={e => setRestore(e.target.checked)}>Revenir au salaire par défaut pour ce mois</Checkbox></Form.Item>}
-        {!restore && <Form.Item label={draft.mode === "debt-config" ? "Dette initiale (DT, zéro autorisé)" : "Salaire prévu (DT, zéro autorisé)"} required><Input inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} maxLength={16} /></Form.Item>}
-        {draft.mode === "debt-config" && <><Form.Item label="Date de début du suivi financier" required><Input type="date" min="1900-01-01" max="2200-12-31" value={startDate} onChange={e => setStartDate(e.target.value)} /></Form.Item><Alert type="warning" showIcon title="Seuls les résultats, apports et nouvelles dettes à partir de cette date couvrent la dette initiale. L’historique antérieur est conservé. Une date future est possible." /></>}
+        {!restore && <Form.Item label={draft.mode === "debt-config" ? debtAction === "CORRECT" ? "Montant de référence corrigé (DT, zéro autorisé)" : "Dette réelle restant à couvrir maintenant (DT, zéro autorisé)" : "Salaire prévu (DT, zéro autorisé)"} required><Input inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} maxLength={16} /></Form.Item>}
+        {draft.mode === "debt-config" && <Alert type="warning" showIcon title={debtAction === "CORRECT" ? "La date, l’heure et les opérations de la référence restent inchangées. Seul le montant de référence est corrigé." : "Vous êtes sur le point de définir une nouvelle dette restante de référence. Les opérations financières antérieures resteront disponibles dans les historiques, mais ne participeront plus à la couverture de cette nouvelle dette. Les prochaines opérations feront évoluer automatiquement le nouveau montant."} description={debtAction === "CORRECT" ? undefined : "La date et l’heure exactes seront enregistrées par le serveur. Le montant restant sera immédiatement égal au montant saisi."} />}
         {draft.mode === "salary-default" && <Alert type="info" title="Ce montant s’applique dès le mois choisi, jusqu’au prochain changement permanent. Les mois précédents et les exceptions déjà enregistrées sont conservés. Aucun paiement automatique n’est créé." />}
       </>}
-      {draft.mode !== "debt-config" && <Form.Item label="Note (facultatif)"><Input.TextArea rows={2} maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} /></Form.Item>}
+      <Form.Item label="Note (facultatif)"><Input.TextArea rows={2} maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} /></Form.Item>
       {(draft.mode !== "contributor" || contributor) && <><Form.Item label="Motif" required><Input.TextArea rows={2} value={reason} maxLength={1000} onChange={e => setReason(e.target.value)} /></Form.Item><Checkbox checked={confirmed} onChange={e => setConfirmed(e.target.checked)}>Je confirme ces valeurs et leur effet sur les calculs financiers. L’historique sera conservé.</Checkbox></>}
     </Form>
   </Modal>;
@@ -103,5 +105,19 @@ export function FinanceVoidForm({ entry, onClose, onSaved }: { entry: FinanceEnt
   const command = useSave(onClose, onSaved);
   return <Modal open title="Annuler cette écriture" onCancel={() => { if (!command.saving) onClose(); }} onOk={() => void command.save(`ecritures/${entry.id}`, "DELETE", { reason, confirmed })} okText="Confirmer l’annulation" cancelText="Fermer" confirmLoading={command.saving} mask={{ closable: !command.saving }} closable={!command.saving} keyboard={!command.saving}>
     {command.error && <Alert type="error" title={command.error} showIcon />}<p>{entry.reason} · {formatMoney(entry.amount)} · {entry.effectiveDate}</p><Alert type="warning" showIcon title="L’écriture restera dans l’historique. Ses effets seront retirés des résultats et de toutes les situations de couverture ultérieures." /><Form layout="vertical"><Form.Item label="Motif d’annulation" required><Input.TextArea disabled={command.saving} maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} /></Form.Item><Checkbox disabled={command.saving} checked={confirmed} onChange={e => setConfirmed(e.target.checked)}>Je confirme cette annulation.</Checkbox></Form>
+  </Modal>;
+}
+
+export function FinanceDebtDecisionForm({ candidate, data, onClose, onSaved }: { candidate: DebtParticipation; data: FinanceOverview; onClose: () => void; onSaved: () => Promise<void> }) {
+  const [included, setIncluded] = useState<boolean | undefined>(), [reason, setReason] = useState(""), [confirmed, setConfirmed] = useState(false);
+  const command = useSave(onClose, onSaved);
+  return <Modal open title="Qualifier la participation de cette opération" onCancel={() => { if (!command.saving) onClose(); }} onOk={() => void command.save("decision-dette", "POST", { referenceId: data.debtConfiguration!.id, family: candidate.family, rootId: candidate.rootId, currentId: candidate.currentId, expectedAmount: candidate.amount, previousDecisionId: candidate.decisionId, included, reason, confirmed })} okText="Confirmer la décision" cancelText="Annuler" confirmLoading={command.saving} mask={{ closable: !command.saving }} closable={!command.saving} keyboard={!command.saving}>
+    {command.error && <Alert type="error" title={command.error} showIcon />}
+    <p>{candidate.label} · {candidate.date} · {formatMoney(candidate.amount)}</p>
+    <Alert type="warning" showIcon title={candidate.status === "PENDING" ? "Opération antidatée : exclue de la couverture en attendant votre décision." : "La décision remplacera la qualification actuelle pour cette référence."} description="Une correction d’un ancien revenu ne constitue pas un nouveau remboursement. Enregistrez toute nouvelle sortie réelle comme une nouvelle dépense, avec sa date réelle." />
+    <Form layout="vertical" disabled={command.saving} className="private-finance-form"><Form.Item label="Cette saisie représente" required><Select value={included === undefined ? undefined : included ? "new" : "historical"} onChange={value => setIncluded(value === "new")} options={[{ value: "historical", label: "Une opération historique déjà comprise dans la dette renseignée" }, { value: "new", label: "Une nouvelle variation financière réelle à prendre en compte" }]} /></Form.Item>
+      {included && <Alert type="info" title="La variation sera rattachée à la référence actuelle à la date de cette confirmation, sans modifier les historiques du module source." />}
+      <Form.Item label="Justification" required><Input.TextArea maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} /></Form.Item><Checkbox checked={confirmed} onChange={e => setConfirmed(e.target.checked)}>Je confirme cette qualification et l’absence de double comptabilisation.</Checkbox>
+    </Form>
   </Modal>;
 }

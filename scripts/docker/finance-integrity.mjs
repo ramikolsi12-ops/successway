@@ -3,7 +3,7 @@ import pg from "pg";
 import { createHash } from "node:crypto";
 
 const tables = ["AdminUser", "LoginAttempt", "Teacher", "Classroom", "ProfessorRateAgreement", "RecurrenceSeries", "RecurrenceSchedule", "TeachingSession", "SessionCharge", "ProfessorPayment", "PaymentAllocation", "AuditLog", "AppSetting", "BuvetteCategory", "BuvetteProduct", "BuvetteCopyRate", "BuvetteCommand", "BuvetteOperation", "BuvetteOperationLine", "BuvetteStockLot", "BuvetteOperationRevision", "BuvetteStockMovement", "BuvetteCorrection", "BuvetteCashMovement"];
-const privateTables = ["PrivateFinanceGrant", "FinanceContributor", "FinanceEntry", "FinanceSalaryRule", "FinanceSalaryOverride", "FinanceDebtConfiguration", "FinanceCommand", "FinanceAudit"];
+const privateTables = ["PrivateFinanceGrant", "FinanceContributor", "FinanceEntry", "FinanceSalaryRule", "FinanceSalaryOverride", "FinanceDebtConfiguration", "FinanceCommand", "FinanceAudit", "FinanceDebtReference", "FinanceDebtCorrection", "FinanceDebtDecision"];
 async function main() {
   const args = process.argv.slice(2);
   const address = new URL(process.env.DATABASE_URL ?? "");
@@ -13,7 +13,12 @@ async function main() {
     await client.connect();
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
     const result = { database: args[1], tables: {}, finance: {}, migrations: [], privateTables: {} };
-    for (const table of tables) {
+    const presentPrivate = [];
+    for (const table of privateTables) {
+      const exists = (await client.query("SELECT to_regclass($1) IS NOT NULL AS present", ['public."' + table + '"'])).rows[0].present;
+      if (exists) presentPrivate.push(table);
+    }
+    for (const table of [...tables, ...presentPrivate]) {
       // Identifiers come exclusively from the hardcoded whitelist, never from input.
       const rows = (await client.query('SELECT to_jsonb(t) AS row FROM "' + table + '" t ORDER BY to_jsonb(t)::text')).rows;
       const hash = createHash("sha256");
@@ -32,10 +37,7 @@ async function main() {
       (SELECT round(COALESCE(sum(CASE WHEN kind IN ('SALE','COPY') THEN amount ELSE 0 END - COALESCE((payload->>'cogs')::numeric,0) - COALESCE((payload->>'retailLoss')::numeric,0) - CASE WHEN kind='EXPENSE' THEN amount ELSE 0 END),0)
         -COALESCE((SELECT sum(l.amount) FROM "BuvetteOperationLine" l JOIN current_operations o ON o.id=l."operationId" WHERE o.kind='PURCHASE' AND l."productKind"='CONSUMABLE'),0),3)::text FROM current_operations) AS buvette_net`)).rows[0];
     result.migrations = (await client.query('SELECT migration_name,checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name')).rows;
-    for (const table of privateTables) {
-      const exists = (await client.query("SELECT to_regclass($1) IS NOT NULL AS present", ['public."' + table + '"'])).rows[0].present;
-      result.privateTables[table] = exists ? (await client.query('SELECT count(*)::int AS count FROM "' + table + '"')).rows[0].count : null;
-    }
+    for (const table of privateTables) result.privateTables[table] = result.tables[table]?.count ?? null;
     await client.query("COMMIT");
     console.log(JSON.stringify(result, null, 2));
   } finally { await client.end().catch(() => {}); }

@@ -90,9 +90,9 @@ describe("Validation serveur des écritures privées", () => {
     expect(financeEntrySchema.safeParse({ ...base, kind: "CONTRIBUTION", activity: null, contributorId: randomUUID() }).success).toBe(false);
     expect(financeEntrySchema.safeParse({ ...base, kind: "DEBT", acknowledged: false }).success).toBe(false);
   });
-  it("accepte un montant à virgule et une dette initiale nulle avec début futur explicite", () => {
+  it("accepte un montant à virgule et une dette restante nulle sans date fournie par le client", () => {
     expect(financeEntrySchema.parse({ ...base, amount: "1,001" }).amount).toBe("1.001");
-    expect(financeDebtConfigSchema.safeParse({ initialAmount: "0", trackingStartDate: "2099-01-01", previousId: null, reason: "Début choisi", confirmed: true, idempotencyKey: randomUUID() }).success).toBe(true);
+    expect(financeDebtConfigSchema.safeParse({ action: "INITIALIZE", initialAmount: "0", previousId: null, reason: "Dette réelle actuelle", confirmed: true, idempotencyKey: randomUUID() }).success).toBe(true);
   });
   it.each(["2020-13", "2020-00", "2020-2", "1899-12", "2201-01"])("refuse le mois%s", month => { expect(financeMonthSchema.safeParse(month).success).toBe(false); });
 });

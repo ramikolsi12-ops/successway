@@ -18,6 +18,7 @@ describe("Contrôle de santé public minimal", () => {
     expect(mocks.query).toHaveBeenCalledTimes(2);
     const sql = mocks.query.mock.calls[1][0].join("");
     expect(sql).toContain("_prisma_migrations"); expect(sql).toContain("Africa/Tunis"); expect(sql).toContain("to_regclass");
+    expect(sql).toContain("20261217001000_debt_references"); expect(sql).toContain("FinanceDebtReference"); expect(sql).toContain("FinanceDebtCorrection"); expect(sql).toContain("FinanceDebtDecision");
     expect(mocks.transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 5000, maxWait: 3000 });
   });
 

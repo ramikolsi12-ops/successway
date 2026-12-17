@@ -20,6 +20,7 @@ export async function prepareTestDatabase() {
   execFileSync(process.execPath, ["node_modules/prisma/build/index.js", "migrate", "deploy"], { stdio: "inherit", env: process.env });
   const db = testDatabase();
   try {
+    await db.$executeRawUnsafe('TRUNCATE TABLE "FinanceDebtDecision", "FinanceDebtCorrection", "FinanceDebtReference" CASCADE');
     // Only the guarded, explicitly named disposable test database may be truncated.
     await db.$executeRawUnsafe('TRUNCATE TABLE "FinanceAudit", "FinanceCommand", "FinanceDebtConfiguration", "FinanceSalaryOverride", "FinanceSalaryRule", "FinanceEntry", "FinanceContributor", "PrivateFinanceGrant", "BuvetteStockMovement", "BuvetteOperationRevision", "BuvetteCashMovement", "BuvetteCorrection", "BuvetteStockLot", "BuvetteOperationLine", "BuvetteOperation", "BuvetteCommand", "BuvetteProduct", "BuvetteCategory", "BuvetteCopyRate", "PaymentAllocation", "ProfessorPayment", "SessionCharge", "TeachingSession", "RecurrenceSchedule", "RecurrenceSeries", "ProfessorRateAgreement", "Teacher", "Classroom", "AuditLog", "LoginAttempt", "AdminUser", "AppSetting" CASCADE');
     const password = process.env.TEST_ADMIN_PASSWORD;

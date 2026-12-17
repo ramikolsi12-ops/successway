@@ -7,8 +7,12 @@ import { BusinessError } from "@/lib/business-error";
 import { money } from "@/lib/money";
 import { salaryForMonth } from "@/lib/private-finance";
 import { uuidSchema } from "@/validations/management";
-import { financeContributorSchema, financeDebtConfigSchema, financeEntrySchema, financeSalaryOverrideSchema, financeSalaryRuleSchema, financeVoidSchema } from "@/validations/private-finance";
+import { financeContributorSchema, financeDebtConfigSchema, financeDebtDecisionSchema, financeEntrySchema, financeSalaryOverrideSchema, financeSalaryRuleSchema, financeVoidSchema } from "@/validations/private-finance";
 import { missingRecord, type Actor, type Transaction } from "@/services/management-shared";
+import { readPrivateFinanceSources } from "@/services/private-finance-sources";
+import { createDebtSnapshot, financeReferenceInstant, readFinanceDebtState } from "@/services/private-finance-debt";
+import { FinanceTimeline } from "@/lib/private-finance";
+import { tunisDate } from "@/lib/dates";
 
 const date = (value: string) => new Date(`${value}T00:00:00Z`);
 const month = (value: string) => date(`${value}-01`);
@@ -16,9 +20,15 @@ const monthKey = (value: Date) => value.toISOString().slice(0, 7);
 const json = (value: unknown): Prisma.InputJsonValue => JSON.parse(JSON.stringify(value));
 
 /** A separate lock and journal; never touches the centre/buvette write paths. */
-async function command(key: string, action: string, input: unknown, actor: Actor, work: (tx: Transaction) => Promise<{ id: string }>) {
+async function command(key: string, action: string, input: unknown, actor: Actor, work: (tx: Transaction) => Promise<{ id: string }>, freezeSources = false) {
   const requestHash = createHash("sha256").update(JSON.stringify({ action, input, actor: actor.id })).digest("hex");
   return db.$transaction(async tx => {
+    // One consistent order; legacy writers already use these source-specific locks.
+    // At READ COMMITTED, the source snapshot is taken after any waiting writer commits.
+    if (freezeSources) {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(736204)::text`;
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(736205)::text`;
+    }
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(736206)::text`;
     await assertPrivateFinanceAccess(tx, actor);
     const previous = await tx.financeCommand.findUnique({ where: { id: key } });
@@ -147,11 +157,35 @@ export async function saveFinanceSalaryOverride(input: unknown, actor: Actor) {
 
 export async function saveFinanceDebtConfiguration(input: unknown, actor: Actor) {
   const data = financeDebtConfigSchema.parse(input);
-  return command(data.idempotencyKey, "CONFIGURATION_DETTE", data, actor, async tx => {
-    const before = await tx.financeDebtConfiguration.findFirst({ orderBy: { sequence: "desc" } });
-    if ((before?.id ?? null) !== data.previousId) throw new BusinessError("La configuration a changé. Actualisez avant de confirmer.", 409);
-    const row = await tx.financeDebtConfiguration.create({ data: { initialAmount: money(data.initialAmount), trackingStartDate: date(data.trackingStartDate) } });
-    await audit(tx, actor, data.idempotencyKey, "CONFIGURATION_DETTE", "FinanceDebtConfiguration", row.id, data.reason, before, row);
+  return command(data.idempotencyKey, `REFERENCE_DETTE_${data.action}`, data, actor, async tx => {
+    const now = await financeReferenceInstant(tx), sources = await readPrivateFinanceSources(tx, now);
+    const state = await readFinanceDebtState(tx, sources.sources, new FinanceTimeline(sources.flows), tunisDate(now).format("YYYY-MM-DD"));
+    if ((state.config?.versionId ?? null) !== data.previousId) throw new BusinessError("La configuration a changé. Actualisez avant de confirmer.", 409);
+    if (data.action === "INITIALIZE" && state.config) throw new BusinessError("Une dette existe déjà. Utilisez la redéfinition explicite.", 409);
+    if (data.action !== "INITIALIZE" && !state.config) throw new BusinessError("Initialisez d’abord la dette restante.", 409);
+    if (data.action === "CORRECT") {
+      const row = await tx.financeDebtCorrection.create({ data: { referenceId: state.latest?.id, legacyConfigurationId: state.latest ? null : state.old!.id,
+        initialAmount: money(data.initialAmount), reason: data.reason, notes: data.notes, adminId: actor.id, createdAt: now } });
+      await audit(tx, actor, data.idempotencyKey, "CORRECTION_MONTANT_REFERENCE", "FinanceDebtCorrection", row.id, data.reason, state.config, row);
+      return { id: row.id };
+    }
+    const snapshot = createDebtSnapshot(sources.sources, now);
+    const row = await tx.financeDebtReference.create({ data: { initialAmount: money(data.initialAmount), referenceAt: now, snapshot: json(snapshot), reason: data.reason, notes: data.notes, adminId: actor.id, createdAt: now } });
+    await audit(tx, actor, data.idempotencyKey, data.action === "INITIALIZE" ? "INITIALISATION_DETTE_RESTANTE" : "REDEFINITION_DETTE_RESTANTE", "FinanceDebtReference", row.id, data.reason, state.config, row);
     return { id: row.id };
-  });
+  }, true);
+}
+
+export async function saveFinanceDebtDecision(input: unknown, actor: Actor) {
+  const data = financeDebtDecisionSchema.parse(input);
+  return command(data.idempotencyKey, "DECISION_PARTICIPATION", data, actor, async tx => {
+    const now = await financeReferenceInstant(tx), sources = await readPrivateFinanceSources(tx, now);
+    const state = await readFinanceDebtState(tx, sources.sources, new FinanceTimeline(sources.flows), tunisDate(now).format("YYYY-MM-DD"));
+    if (state.latest?.id !== data.referenceId) throw new BusinessError("La référence a changé. Actualisez avant de décider.", 409);
+    const candidate = state.participation.find(row => row.family === data.family && row.rootId === data.rootId);
+    if (!candidate || candidate.currentId !== data.currentId || candidate.amount !== data.expectedAmount || candidate.decisionId !== data.previousDecisionId) throw new BusinessError("Cette opération a changé ou appartient déjà à la référence. Actualisez avant de décider.", 409);
+    const row = await tx.financeDebtDecision.create({ data: { referenceId: data.referenceId, family: data.family, rootId: data.rootId, included: data.included, reason: data.reason, adminId: actor.id, decidedAt: now } });
+    await audit(tx, actor, data.idempotencyKey, "DECISION_PARTICIPATION", "FinanceDebtDecision", row.id, data.reason, candidate, row);
+    return { id: row.id };
+  }, true);
 }

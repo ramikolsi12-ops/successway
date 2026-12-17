@@ -11,5 +11,5 @@ export default async function PrivateFinancePage({ params }: PageProps<"/gestion
   const { section: segments } = await params;
   const section = segments?.[0] ?? "";
   if ((segments?.length ?? 0) > 1 || !financeSections.some(row => row.key === section)) notFound();
-  return <PrivateFinanceView initialData={await privateFinanceOverview({}, actor)} section={section as FinanceSection} />;
+  return <PrivateFinanceView key={section} initialData={await privateFinanceOverview(section ? {} : { mode: "global" }, actor)} section={section as FinanceSection} />;
 }

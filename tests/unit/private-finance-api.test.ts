@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const mocks = vi.hoisted(() => ({ admin: vi.fn(), grant: vi.fn(), overview: vi.fn(), entry: vi.fn(), contributor: vi.fn(), salaryRule: vi.fn(), salaryOverride: vi.fn(), debt: vi.fn(), void: vi.fn(), notFound: vi.fn() }));
+const mocks = vi.hoisted(() => ({ admin: vi.fn(), grant: vi.fn(), overview: vi.fn(), entry: vi.fn(), contributor: vi.fn(), salaryRule: vi.fn(), salaryOverride: vi.fn(), debt: vi.fn(), decision: vi.fn(), void: vi.fn(), notFound: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/server/authorization", () => ({ currentAdministrator: mocks.admin, requireAdministrator: mocks.admin }));
 vi.mock("@/server/db", () => ({ db: { privateFinanceGrant: { findUnique: mocks.grant } } }));
 vi.mock("next/navigation", () => ({ notFound: mocks.notFound }));
 vi.mock("@/services/private-finance-read", () => ({ privateFinanceOverview: mocks.overview }));
-vi.mock("@/services/private-finance", () => ({ saveFinanceEntry: mocks.entry, saveFinanceContributor: mocks.contributor, saveFinanceSalaryRule: mocks.salaryRule, saveFinanceSalaryOverride: mocks.salaryOverride, saveFinanceDebtConfiguration: mocks.debt, voidFinanceEntry: mocks.void }));
+vi.mock("@/services/private-finance", () => ({ saveFinanceEntry: mocks.entry, saveFinanceContributor: mocks.contributor, saveFinanceSalaryRule: mocks.salaryRule, saveFinanceSalaryOverride: mocks.salaryOverride, saveFinanceDebtConfiguration: mocks.debt, saveFinanceDebtDecision: mocks.decision, voidFinanceEntry: mocks.void }));
 import { GET } from "@/app/api/gestion-financiere/route";
 import { POST } from "@/app/api/gestion-financiere/[resource]/route";
 import { PATCH, DELETE } from "@/app/api/gestion-financiere/[resource]/[id]/route";
@@ -33,9 +33,9 @@ describe("Confidentialité de chaque API financière privée", () => {
     expect(mocks.grant.mock.calls[0][0].where).toEqual({ adminId: id }); expect(mocks.overview).not.toHaveBeenCalled(); expect(mocks.entry).not.toHaveBeenCalled(); expect(mocks.void).not.toHaveBeenCalled();
     expect(JSON.stringify(await response.json())).not.toContain("private-result");
   });
-  it.each(["contributeurs", "salaire-defaut", "salaire-exception", "configuration-dette", "unknown"])("vérifie la capacité avant de traiter%s", async resource => {
+  it.each(["contributeurs", "salaire-defaut", "salaire-exception", "configuration-dette", "decision-dette", "unknown"])("vérifie la capacité avant de traiter%s", async resource => {
     mocks.grant.mockResolvedValue({ active: false, admin: { active: true } }); expect((await POST(request("POST", {}), context(resource))).status).toBe(403);
-    expect(mocks.contributor).not.toHaveBeenCalled(); expect(mocks.salaryRule).not.toHaveBeenCalled(); expect(mocks.salaryOverride).not.toHaveBeenCalled(); expect(mocks.debt).not.toHaveBeenCalled();
+    expect(mocks.contributor).not.toHaveBeenCalled(); expect(mocks.salaryRule).not.toHaveBeenCalled(); expect(mocks.salaryOverride).not.toHaveBeenCalled(); expect(mocks.debt).not.toHaveBeenCalled(); expect(mocks.decision).not.toHaveBeenCalled();
   });
   it("revérifie la capacité à chaque lecture, sans cache partagé", async () => {
     expect((await GET(request())).status).toBe(200);
